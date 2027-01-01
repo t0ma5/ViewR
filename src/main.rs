@@ -34,7 +34,9 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, ReleaseMutex, TerminateProcess, WaitForSingleObject,
+};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -181,6 +183,10 @@ unsafe fn run(path: Option<PathBuf>, settings: Settings, turn: Option<HANDLE>) {
         let _ = TranslateMessage(&m);
         DispatchMessageW(&m);
     }
+    // Everything of ours is let go while Windows is still whole. Then it ends at once: threads that decode in this
+    // moment, and drivers that clean up after the program, can't crash any more. Nothing is being saved here.
+    drop(APP.with(|a| a.borrow_mut().take()));
+    let _ = TerminateProcess(GetCurrentProcess(), 0);
 }
 
 /// A window on a screen that is no longer there would be lost.

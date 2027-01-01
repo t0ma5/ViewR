@@ -632,7 +632,7 @@ pub mod icons {
     pub const MINIMIZE: &str = "M6 12h12";
     pub const MAXIMIZE: &str = "M6.5 6.5h11v11h-11z";
     pub const RESTORE: &str = "M5.5 8.5h10v10h-10zM8.5 8.5v-3h10v10h-3";
-    pub const MORE: &str = "M12 5h.01M12 12h.01M12 19h.01";
+    pub const MORE: &str = "M11.5 5h1v1h-1zM11.5 11.5h1v1h-1zM11.5 18h1v1h-1z";
     pub const LEFT: &str = "M14.5 5.5L8 12l6.5 6.5";
     pub const RIGHT: &str = "M9.5 5.5L16 12l-6.5 6.5";
     pub const GRID: &str = "M4 4h7v7h-7zM13 4h7v7h-7zM4 13h7v7h-7zM13 13h7v7h-7z";
