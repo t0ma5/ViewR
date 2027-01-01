@@ -15,8 +15,8 @@ defaults:
     shell: pwsh
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  test:
+    name: Test ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -47,6 +47,40 @@ jobs:
       - name: Test
         run: cargo test --locked --profile quick
 
+      # Shows warnings, but never fails the build.
+      - name: Clippy
+        continue-on-error: true
+        run: cargo clippy --locked --profile quick --all-targets -- -D warnings
+
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          - name: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      # Puts the C runtime into the program, so it also starts on a PC without the Visual C++ runtime.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make sure the target is installed
+        run: rustup target add $env:CARGO_BUILD_TARGET
+
+      - name: Show versions
+        run: rustc -vV
+
       - name: Build
         run: cargo build --locked --release
 
@@ -75,15 +109,10 @@ jobs:
       - name: Install, update and remove it
         run: ./.github/setup-test.ps1 "dist/ViewR-${{ matrix.name }}.exe"
 
-      # Shows warnings, but never fails the build.
-      - name: Clippy
-        continue-on-error: true
-        run: cargo clippy --locked --profile quick --all-targets -- -D warnings
-
   release:
     name: Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [test, build]
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:

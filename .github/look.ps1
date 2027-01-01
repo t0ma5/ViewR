@@ -82,7 +82,7 @@ function Start-App([string] $path, [string] $settings, [string] $language) {
     $script:process = Start-Process "$work/app/ViewR.exe" -ArgumentList "`"$path`"" -PassThru
     foreach ($i in 1..100) {
         Start-Sleep -Milliseconds 100
-        $script:window = [Win]::FindWindowW("ViewR.window", $null)
+        $script:window = [Win]::FindWindowW("ViewR.window", [NullString]::Value)
         if ($script:window -ne [IntPtr]::Zero) { break }
     }
     if ($script:window -eq [IntPtr]::Zero) { throw "No window after 10 seconds" }
