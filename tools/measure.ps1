@@ -103,5 +103,8 @@ $all = for ($i = 1; $i -le $Runs; $i++) {
     "run {0}: window {1:N0} ms, photo {2:N0} ms, private {3:N0} MB, working set {4:N0} MB" -f $i, $r[0], $r[1], $r[2], $r[3] | Out-Host
     , $r
 }
-$middle = [int][math]::Floor($Runs / 2)
-"median: photo {0:N0} ms, private {1:N0} MB" -f (@($all | ForEach-Object { $_[1] } | Sort-Object)[$middle]), (@($all | ForEach-Object { $_[2] } | Sort-Object)[$middle])
+# starts that never showed the photo have no time and don't count
+$good = @($all | Where-Object { $_[1] -gt 0 })
+if (-not $good) { throw 'The photo was never shown' }
+$middle = [int][math]::Floor($good.Count / 2)
+"median of {2}: photo {0:N0} ms, private {1:N0} MB" -f (@($good | ForEach-Object { $_[1] } | Sort-Object)[$middle]), (@($good | ForEach-Object { $_[2] } | Sort-Object)[$middle]), $good.Count

@@ -21,13 +21,13 @@ ViewR opens pictures on Windows. Dark, flat and quiet, so that only the photo ha
 
 One JPEG photo with 12 megapixels, opened on one PC (Snapdragon X, 16 GB, Windows 11):
 
-| | Photo on screen | Memory | Program file |
+| | Photo on screen | Memory | Size on disk |
 |---|---|---|---|
 | **ViewR** | **139 ms** | **114 MB** | **4.9 MB** |
 | [ViewRS](https://github.com/pandaJS404/ViewRS), built for ARM64 | 162 ms | 373 MB | 18.4 MB |
-| [ImageGlass](https://github.com/d2phap/ImageGlass) | 363 ms | 242 MB | not measured |
+| [ImageGlass](https://github.com/d2phap/ImageGlass) 10.1, ARM64 | 293 ms | 191 MB | 109 MB, download 44 MB |
 
-The time is from starting the program until the photo can be seen, the median of five starts. Measured in January 2027 with [`tools/measure.ps1`](tools/measure.ps1). Other PCs and photos give other numbers.
+The time is from starting the program until the photo can be seen, the median of five starts. ImageGlass can do much more than ViewR, which is a part of its size. Measured in January 2027 with [`tools/measure.ps1`](tools/measure.ps1). Other PCs and photos give other numbers.
 
 ## Get it
 

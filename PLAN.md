@@ -25,7 +25,8 @@ Measured on this PC with `tools/measure.ps1`, a 12 megapixel JPEG, from start to
 
 | | Time | Memory | Program |
 |---|---|---|---|
-| ImageGlass | 363 ms | 242 MB | |
+| ImageGlass 10.0 | 363 ms | 242 MB | 37.9 MB, with its libraries more |
+| ImageGlass 10.1 | 293 ms | 191 MB | 50.7 MB, 109 MB with its libraries |
 | ViewRS, built for ARM64 | 162 ms | 373 MB | 18.4 MB |
 
 ViewRS is fast but large, and can't open HEIC.
