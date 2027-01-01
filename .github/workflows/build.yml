@@ -149,7 +149,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $more = if ($env:GITHUB_REF_NAME.Contains("-")) { @("--prerelease") } else { @() }
+          $more = @(if ($env:GITHUB_REF_NAME.Contains("-")) { "--prerelease" })
           gh release create $env:GITHUB_REF_NAME dist/ViewR-arm64.exe dist/LICENSE dist/OFL.txt dist/THIRD-PARTY.md dist/SHA256SUMS.txt `
             --repo $env:GITHUB_REPOSITORY --verify-tag --title "ViewR $env:GITHUB_REF_NAME" `
             --notes-file "docs/releases/$env:GITHUB_REF_NAME.md" @more
