@@ -155,7 +155,7 @@ unsafe fn run(path: Option<PathBuf>, settings: Settings, turn: Option<HANDLE>) {
     let dark = BOOL(1);
     let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const BOOL).cast(), 4);
     let corners = DWMWCP_DONOTROUND;
-    let _ = DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&corners as *const _ as *const _), 4);
+    let _ = DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, 4);
     DragAcceptFiles(window, true);
     // our frame without the title needs Windows to ask once more
     let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);

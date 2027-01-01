@@ -461,7 +461,7 @@ mod tests {
     #[test]
     fn finds_the_largest_picture() {
         let mut small = bare();
-        small[15] = 10; // its width
+        small[16] = 10; // its width
         let mut file = b"some raw data".to_vec();
         file.extend(&small);
         file.extend(bare());

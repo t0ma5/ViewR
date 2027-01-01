@@ -262,10 +262,6 @@ impl Gfx {
         }
     }
 
-    pub fn scale(&self) -> f32 {
-        self.scale.get()
-    }
-
     /// To the nearest whole pixel.
     pub fn snap(&self, v: f32) -> f32 {
         (v * self.scale.get()).round() / self.scale.get()

@@ -3,7 +3,7 @@
 A small, fast, dark image viewer for Windows 11 on ARM64. Opens a photo, moves through its folder, edits lightly.
 Images only, no videos. It can be set as the default app for pictures.
 
-Status (2027-01-02): plan only, no code yet. Working name "ViewR", see "Open question".
+Status (2027-01-02): the code of all steps is written. GitHub builds and tests it. A first test release follows.
 
 ## Decided by the owner
 
@@ -14,16 +14,21 @@ Status (2027-01-02): plan only, no code yet. Working name "ViewR", see "Open que
 | Mouse wheel | Zooms at the pointer. Arrow keys and side buttons change the photo |
 | Language | Rust, with the toolchain in `D:\SOFTWARE\rust` |
 | Look | `minimalist-dark-design` |
+| Name | ViewR. Kept although [ViewRS](https://github.com/pandaJS404/ViewRS) exists |
+| Languages | English and Spanish. The display language of Windows decides, there is no setting |
+| Building | Only on GitHub, never on this PC |
+| First release | Portable, ARM64. The same file can install itself |
 
-## Open question: the name
+## Own code, not a fork
 
-"ViewR" is too close to [ViewRS](https://github.com/pandaJS404/ViewRS): also a minimalist dark image viewer in Rust, about 950 stars,
-started in December 2026. People would mix them up, and searches would find the other one. "Gallery" is the better choice: it is
-the same family as the Android app. The name is kept in one place in the code until this is settled.
+Measured on this PC with `tools/measure.ps1`, a 12 megapixel JPEG, from start to photo on the screen:
 
-ViewRS has no Windows ARM64 download and can't open HEIC. Those two and our own look are the reasons to build this one.
+| | Time | Memory | Program |
+|---|---|---|---|
+| ImageGlass | 363 ms | 242 MB | |
+| ViewRS, built for ARM64 | 162 ms | 373 MB | 18.4 MB |
 
-## Not a fork of rust-image-viewer
+ViewRS is fast but large, and can't open HEIC.
 
 [rust-image-viewer](https://github.com/cosmokud/rust-image-viewer) (MIT) is for ideas and single parts only:
 
@@ -34,11 +39,12 @@ ViewRS has no Windows ARM64 download and can't open HEIC. Those two and our own 
 | From | What we take |
 |---|---|
 | FindR (own code) | Settings page, question box, messages, font, icon and version without extra tools, setup, GitHub workflow |
-| rust-image-viewer (MIT) | Ideas for zoom, loading ahead and memory limits. Code for previews inside RAW files and for registering file types |
-| ViewRS (MIT) | Ideas for the editor and for very long pictures |
+| rust-image-viewer (MIT) | Ideas for zoom, loading ahead and memory limits, previews inside RAW files |
+| ViewRS (MIT) | Ideas only |
+| ImageGlass (GPL-3.0) | Which entries Windows needs for a picture viewer, and trying again when a file is held while saving |
 | Gallery for Android | What the editor does and its words |
 
-Copied MIT code keeps its licence text. Our own licence: AGPL-3.0, like Gallery and FindR.
+No code was copied from the projects of others, see `THIRD-PARTY.md`. Our own licence: AGPL-3.0, like Gallery and FindR.
 
 ## What was tested on this PC
 
@@ -93,7 +99,7 @@ recycle bin with undo, copy picture or path, show in folder, open with, details,
 missing ones. Only what is on screen is loaded. Select several to copy or delete.
 
 **Editor.** Crop, straighten, turn, mirror, resize, brightness, contrast, warmth and saturation, with undo. "Save copy" comes first,
-"Replace original" asks. HEIC, AVIF, JPEG XL and RAW are saved as a JPEG copy. Later: sharpen, filters, blocks over faces, drawing and text.
+"Replace original" asks. HEIC, AVIF, JPEG XL and RAW are saved as a JPEG copy. Pixels are saved as sRGB. Later: sharpen, filters, blocks over faces, drawing and text.
 
 | Key | Does |
 |---|---|

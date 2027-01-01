@@ -12,7 +12,7 @@ use windows::Win32::System::Com::StructuredStorage::{
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Variant::VARIANT;
-use windows_core::{Interface, Result as Win, HSTRING, PWSTR};
+use windows_core::{Result as Win, HSTRING, PWSTR};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
