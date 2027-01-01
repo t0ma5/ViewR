@@ -98,7 +98,7 @@ words! {
     size: "Size", "Tamaño";
     free: "Free", "Libre";
     original: "Original", "Original";
-    square: "Square", "Cuadrado";
+    square: "Square", "1:1";
     straighten: "Straighten", "Enderezar";
     mirror: "Mirror", "Reflejar";
     brightness: "Brightness", "Brillo";

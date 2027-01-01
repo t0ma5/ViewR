@@ -3,7 +3,7 @@
 A small, fast, dark image viewer for Windows 11 on ARM64. Opens a photo, moves through its folder, edits lightly.
 Images only, no videos. It can be set as the default app for pictures.
 
-Status (2027-01-02): the code of all steps is written. GitHub builds and tests it. A first test release follows.
+Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next ideas: printing and SVG. Still to test: HEIC from phones, a folder with 20,000 photos.
 
 ## Decided by the owner
 
@@ -27,6 +27,7 @@ Measured on this PC with `tools/measure.ps1`, a 12 megapixel JPEG, from start to
 |---|---|---|---|
 | ImageGlass 10.0 | 363 ms | 242 MB | 37.9 MB, with its libraries more |
 | ImageGlass 10.1 | 293 ms | 191 MB | 50.7 MB, 109 MB with its libraries |
+| ViewR 0.1.0 | 146 ms | 115 MB | 4.9 MB |
 | ViewRS, built for ARM64 | 162 ms | 373 MB | 18.4 MB |
 
 ViewRS is fast but large, and can't open HEIC.
