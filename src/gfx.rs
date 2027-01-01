@@ -100,6 +100,8 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     write: IDWriteFactory5,
     formats: Vec<IDWriteTextFormat>,
+    /// The dots at the end of a text that has no room, for each format.
+    dots: Vec<IDWriteInlineObject>,
     round: ID2D1StrokeStyle1,
     icons: RefCell<HashMap<&'static str, ID2D1PathGeometry1>>,
     size: Cell<(u32, u32)>,
@@ -182,7 +184,7 @@ impl Gfx {
 
             let write: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let family = fonts(&write).ok();
-            let mut formats = Vec::new();
+            let (mut formats, mut dots) = (Vec::new(), Vec::new());
             for k in KINDS {
                 let (name, set) = match &family {
                     Some(f) => (w!("Montserrat"), Some(f.cast::<IDWriteFontCollection>()?)),
@@ -198,6 +200,7 @@ impl Gfx {
                     w!("en-us"),
                 )?;
                 f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, k.line, k.line / 2.0 + k.size * 0.36)?;
+                dots.push(write.CreateEllipsisTrimmingSign(&f)?);
                 formats.push(f);
             }
             let round = factory.CreateStrokeStyle(
@@ -219,6 +222,7 @@ impl Gfx {
                 brush,
                 write,
                 formats,
+                dots,
                 round,
                 icons: RefCell::default(),
                 size: Cell::new(size),
@@ -345,9 +349,8 @@ impl Gfx {
             }
             if !wrap {
                 l.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                let dots = self.write.CreateEllipsisTrimmingSign(&self.formats[style as usize])?;
                 let how = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
-                l.SetTrimming(&how, &dots)?;
+                l.SetTrimming(&how, &self.dots[style as usize])?;
             }
             Ok(l)
         }

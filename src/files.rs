@@ -147,7 +147,15 @@ pub fn recycle(window: HWND, paths: &[PathBuf]) -> (Vec<Recycled>, Option<&'stat
         }
         op.PerformOperations()
     })();
-    let s = std::mem::take(&mut *seen.lock().unwrap());
+    let mut s = std::mem::take(&mut *seen.lock().unwrap());
+    // Windows may write a path in another way than it was asked for. Ours is the one the lists know.
+    for g in &mut s.gone {
+        if let Some(p) = paths.iter().find(|p| folder::same(p.as_path(), &g.from)) {
+            g.from = p.clone();
+        } else if paths.len() == 1 {
+            g.from = paths[0].clone();
+        }
+    }
     let why = if s.gone.len() == paths.len() {
         None
     } else if s.no_bin {
@@ -400,6 +408,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&b).unwrap(), "new");
         let (gone, why) = recycle(HWND::default(), &[a.with_file_name("never there.jpg")]);
         assert!(gone.is_empty() && why.is_some());
+        // asked for in other letters than the file has: what is gone is named as it was asked for
+        let asked = a.with_file_name("BIN ONE.JPG");
+        let (gone, why) = recycle(HWND::default(), &[asked.clone()]);
+        assert_eq!((why, gone.len()), (None, 1));
+        assert_eq!(gone[0].from, asked);
+        assert!(restore(&gone) && asked.exists());
+        std::fs::remove_file(&asked).unwrap();
+        std::fs::remove_file(&b).unwrap();
     }
 
     #[test]

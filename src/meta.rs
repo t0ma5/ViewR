@@ -10,6 +10,7 @@ const ORIENTATION: u16 = 0x0112;
 const EXIF_POINTER: u16 = 0x8769;
 const WIDTH: u16 = 0xA002;
 const HEIGHT: u16 = 0xA003;
+const COLOR_SPACE: u16 = 0xA001;
 
 pub fn read(bytes: &[u8]) -> Option<Exif> {
     Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()
@@ -99,7 +100,9 @@ pub fn for_saving(e: &Exif, width: u32, height: u32) -> Option<Vec<u8>> {
     let orientation = t.entry(first, ORIENTATION);
     let next = t.next(first);
     let inner = t.entry(first, EXIF_POINTER).and_then(|at| t.u32(at + 8)).map(|n| n as usize);
-    let sizes = [(WIDTH, width), (HEIGHT, height)]
+    // The pixels are saved as sRGB. A photo that says Adobe RGB would get its colors changed once more when it is opened.
+    const SRGB: u32 = 1;
+    let sizes = [(WIDTH, width), (HEIGHT, height), (COLOR_SPACE, SRGB)]
         .map(|(tag, n)| inner.and_then(|list| t.entry(list, tag)).and_then(|at| Some((at, t.u16(at + 2)?, n))));
     if let Some(at) = orientation {
         put16(&mut data, at + 8, 1, little);
@@ -193,7 +196,12 @@ pub fn turn_jpeg(jpeg: &[u8], o: u16) -> Option<Vec<u8>> {
     let little = t.little;
     if let Some(at) = t.entry(first, ORIENTATION) {
         let mut out = jpeg.to_vec();
-        put16(&mut out, base + at + 8, o, little);
+        // a short number as it should be, or a long one as some programs write it
+        match t.u16(at + 2)? {
+            3 => put16(&mut out, base + at + 8, o, little),
+            4 => put32(&mut out, base + at + 8, o as u32, little),
+            _ => return None,
+        }
         return Some(out);
     }
     // A new list at the end, with the old entries and the note. The places the old entries point to stay the same.
@@ -259,13 +267,20 @@ pub fn put_into_png(png: &[u8], tiff: &[u8]) -> Option<Vec<u8>> {
 /// The largest JPEG inside a RAW file, with its size in pixels.
 pub fn largest_jpeg(data: &[u8]) -> Option<(&[u8], u32, u32)> {
     let mut best: Option<(&[u8], u32, u32)> = None;
-    let mut at = 0;
+    let (mut at, mut work) = (0, 0usize);
+    // A file can be made so that every start reads through all the rest. No real one comes near this much.
+    const MOST_WORK: usize = 2_000_000;
     while let Some(i) = data[at..].windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]) {
         let start = at + i;
         at = start + 3;
         let jpeg = &data[start..];
+        let all = parts(jpeg);
+        work += all.len() + 1;
+        if work > MOST_WORK {
+            break;
+        }
         // the kinds that decoders read; RAW data itself can be a lossless JPEG, which is not a picture
-        let size = parts(jpeg).into_iter().find(|p| matches!(p.0, 0xC0..=0xC3)).and_then(|(marker, s, e)| {
+        let size = all.iter().find(|p| matches!(p.0, 0xC0..=0xC3)).and_then(|&(marker, s, e)| {
             let p = jpeg.get(s + 4..e)?;
             let n = |i: usize| Some(u16::from_be_bytes([*p.get(i)?, *p.get(i + 1)?]) as u32);
             (marker != 0xC3 && *p.first()? == 8).then_some((n(3)?, n(1)?))
@@ -275,7 +290,7 @@ pub fn largest_jpeg(data: &[u8]) -> Option<(&[u8], u32, u32)> {
             best = Some((jpeg, w, h));
         }
         // small pictures inside its own facts are not looked at again
-        at = start + parts(jpeg).last().map_or(3, |p| p.2);
+        at = start + all.last().map_or(3, |p| p.2);
     }
     best
 }
@@ -428,6 +443,31 @@ mod tests {
     }
 
     #[test]
+    fn a_long_note_is_turned_as_a_long_one() {
+        let mut t = Vec::from(*b"MM\0\x2a\0\0\0\x08\0\x01");
+        t.extend([0x01, 0x12, 0, 4, 0, 0, 0, 1, 0, 0, 0, 6]);
+        t.extend([0, 0, 0, 0]);
+        let j = put_into_jpeg(&bare(), &t).unwrap();
+        assert_eq!(orientation_of(&j), 6);
+        assert_eq!(orientation_of(&turn_jpeg(&j, 8).unwrap()), 8);
+    }
+
+    #[test]
+    fn saved_photos_say_srgb() {
+        // little endian: the first list points to the second one, which says Adobe RGB
+        let mut t = Vec::from(*b"II\x2a\0\x08\0\0\0\x01\0");
+        t.extend([0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0]);
+        t.extend([0, 0, 0, 0, 1, 0]);
+        t.extend([0x01, 0xA0, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
+        t.extend([0, 0, 0, 0]);
+        let space = |e: &Exif| e.get_field(Tag::ColorSpace, In::PRIMARY).and_then(|f| f.value.get_uint(0));
+        let e = read(&put_into_jpeg(&bare(), &t).unwrap()).unwrap();
+        assert_eq!(space(&e), Some(2));
+        let saved = for_saving(&e, 10, 20).unwrap();
+        assert_eq!(space(&read(&put_into_jpeg(&bare(), &saved).unwrap()).unwrap()), Some(1));
+    }
+
+    #[test]
     fn four_turns_are_none() {
         for o in 1..=8 {
             let mut t = o;
@@ -468,6 +508,13 @@ mod tests {
         file.extend(b"more");
         let (_, w, h) = largest_jpeg(&file).unwrap();
         assert_eq!((w, h), (40, 30));
+    }
+
+    #[test]
+    fn a_file_made_to_take_forever_does_not() {
+        // every start of a picture leads through all the parts behind it
+        let file: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE1, 0, 6, 0, 0].repeat(200_000);
+        assert!(largest_jpeg(&file).is_none());
     }
 
     #[test]

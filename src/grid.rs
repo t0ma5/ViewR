@@ -87,7 +87,7 @@ impl App {
         self.focus = None;
         self.grid.cursor = self.at;
         self.grid.anchor = self.at;
-        self.slideshow = false;
+        self.stop_slideshow();
         // the photo that was open is in the middle
         let t = self.tiles();
         let y = (self.at / t.columns) as f32 * (t.side + GAP);
@@ -198,8 +198,15 @@ impl App {
         self.grid.anchor = i;
     }
 
+    /// When the grid is left: only the tiles that were seen stay on the graphics chip.
+    pub fn forget_far_thumbs(&mut self) {
+        let seen: HashSet<&PathBuf> = self.visible().filter_map(|i| self.files.get(i)).collect();
+        self.grid.thumbs.retain(|p, _| seen.contains(p));
+    }
+
     fn open_tile(&mut self, i: usize) {
         if i < self.files.len() {
+            self.forget_far_thumbs();
             self.grid.selected.clear();
             self.page = Page::Viewer;
             self.at = i;
@@ -366,7 +373,9 @@ impl App {
         let name = folder
             .map(|f| f.file_name().map_or_else(|| f.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        let count = text::pictures(self.files.len());
+        // while the folder is read nobody knows how many there are
+        let reading = self.files.is_empty() && self.listing.is_some();
+        let count = if reading { String::new() } else { text::pictures(self.files.len()) };
         let cw = g.width(&count, Style::Note);
         let end = self.title(g, icons::BACK, Act::Back, &name, right - cw - 24.0, look);
         if end + 16.0 + cw < right {

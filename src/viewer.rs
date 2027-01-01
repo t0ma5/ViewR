@@ -23,6 +23,8 @@ pub struct Photo {
     /// Turned on the screen, in quarters to the right.
     pub quarter: u8,
     pub moves: bool,
+    /// When the file was changed last, as it was when this was read.
+    pub time: Option<SystemTime>,
 }
 
 impl Photo {
@@ -58,6 +60,8 @@ impl Default for View {
 const MOST_ZOOM: f32 = 32.0;
 /// From here on single pixels are shown as squares.
 const SQUARES: f32 = 4.0;
+/// For `SetThreadExecutionState`: what is asked for stays until it is changed.
+const CONTINUOUS: u32 = 0x8000_0000;
 /// So long the photo before stays while the next one is not ready.
 const WAIT: Duration = Duration::from_millis(300);
 
@@ -108,12 +112,13 @@ impl App {
         self.focus = None;
         self.steps = 0;
         if p.is_dir() {
-            self.files = folder::list(&p, self.settings.newest, None);
+            // read in the background: a large folder or one on a slow drive must not hold up the window
+            self.files.clear();
             self.at = 0;
             self.grid.start(Some(p));
             self.page = Page::Grid;
-            self.listing = None;
             self.new_photo();
+            self.list();
             return;
         }
         self.page = Page::Viewer;
@@ -185,7 +190,17 @@ impl App {
 
     /// When the window comes back to the front: files may have changed.
     pub fn refresh(&mut self) {
-        if self.page == Page::Editor || self.listing.is_some() || self.files.is_empty() && self.grid.folder.is_none() {
+        if self.page == Page::Editor {
+            return;
+        }
+        // a photo that another program changed meanwhile is read again
+        let before = self.photos.len();
+        self.photos.retain(|p| p.time == time_of(&p.path));
+        if self.photos.len() != before {
+            self.want();
+            self.redraw();
+        }
+        if self.listing.is_some() || self.files.is_empty() && self.grid.folder.is_none() {
             return;
         }
         self.list();
@@ -300,15 +315,17 @@ impl App {
         if want != Want::Whole && old.is_some() {
             return;
         }
+        let time = d.time;
         let new = match d.result {
             Ok(l) => Photo {
                 picture: g.upload(&l.pixels).map_err(|_| Fail::TooLarge),
                 full: l.full,
                 moves: l.moves,
                 quarter: 0,
+                time,
                 path,
             },
-            Err(f) => Photo { picture: Err(f), full: (1, 1), moves: false, quarter: 0, path },
+            Err(f) => Photo { picture: Err(f), full: (1, 1), moves: false, quarter: 0, time, path },
         };
         match old {
             // the small one is still better than none
@@ -347,6 +364,10 @@ impl App {
     }
 
     pub fn next_frame(&mut self) {
+        if self.page != Page::Viewer && self.moving.is_some() {
+            // nobody sees it now: the frames wait
+            return self.timer(T_FRAME, 250);
+        }
         let (Some((path, m)), Some(g)) = (&self.moving, self.gfx.clone()) else {
             return self.stop_timer(T_FRAME);
         };
@@ -371,7 +392,6 @@ impl App {
     // ---- slideshow ----
 
     pub fn toggle_slideshow(&mut self) {
-        const CONTINUOUS: u32 = 0x8000_0000;
         const DISPLAY: u32 = 2;
         self.slideshow = !self.slideshow;
         if self.slideshow {
@@ -389,12 +409,23 @@ impl App {
         unsafe { SetThreadExecutionState(CONTINUOUS | if self.slideshow { DISPLAY } else { 0 }) };
     }
 
+    /// Ends the slideshow where it is. The window stays as it is.
+    pub fn stop_slideshow(&mut self) {
+        if self.slideshow {
+            self.slideshow = false;
+            self.stop_timer(T_SLIDE);
+            // the screen may go dark again
+            unsafe { SetThreadExecutionState(CONTINUOUS) };
+        }
+    }
+
     pub fn slide(&mut self) {
         if !self.slideshow {
             return self.stop_timer(T_SLIDE);
         }
-        // the one that is still loading gets its time, too
-        if self.photo().is_some() && self.files.len() > 1 && self.menu.is_none() && self.question.is_none() {
+        // The one that is still loading gets its time, too. And nothing moves behind another page.
+        let free = self.page == Page::Viewer && self.menu.is_none() && self.question.is_none();
+        if free && self.photo().is_some() && self.files.len() > 1 {
             self.go((self.at + 1) % self.files.len());
         }
     }
@@ -512,6 +543,8 @@ impl App {
         }
         if let Some(p) = self.photos.iter_mut().find(|p| p.path == path) {
             p.quarter = (p.quarter + by) % 4;
+            // our own change of the file is no reason to read it again
+            p.time = time_of(&path);
         }
         self.view = View::default();
         self.read_details();

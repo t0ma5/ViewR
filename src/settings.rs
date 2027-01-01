@@ -56,7 +56,7 @@ impl Settings {
                     let n: Vec<i32> = value.split_whitespace().filter_map(|v| v.parse().ok()).collect();
                     s.window = <[i32; 4]>::try_from(n)
                         .ok()
-                        .filter(|w| w[2] >= 200 && w[3] >= 150 && w.iter().all(|v| v.abs() < 100_000));
+                        .filter(|w| w[2] >= 200 && w[3] >= 150 && w.iter().all(|v| v.unsigned_abs() < 100_000));
                 }
                 _ => {}
             }
@@ -108,6 +108,8 @@ mod tests {
     #[test]
     fn nonsense() {
         let s = Settings::read("light\nseconds = many\nwindow = 1 2 3\nwhat = on\nwindow = 0 0 1 1");
+        assert_eq!(s, Settings::default());
+        let s = Settings::read("window = -2147483648 0 900 700");
         assert_eq!(s, Settings::default());
     }
 }

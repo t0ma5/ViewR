@@ -139,7 +139,12 @@ fn kind_for(path: &Path, p: &Pixels) -> save::Kind {
 /// Decodes the whole photo, changes it and writes it. Returns where it is now.
 pub fn save_photo(path: &Path, e: &Edit, replace: bool) -> Option<PathBuf> {
     let bytes = decode::read_file(path).ok()?;
-    let p = decode::decode(&bytes, folder::is_raw(path), None).ok()?.pixels;
+    let l = decode::decode(&bytes, folder::is_raw(path), None).ok()?;
+    // too large to hold whole: it was made smaller, and that must never take the place of the whole one
+    if replace && (l.pixels.w, l.pixels.h) != l.full {
+        return None;
+    }
+    let p = l.pixels;
     let (w, h) = e.result(p.w, p.h);
     let mut p = apply(p, e);
     if (p.w, p.h) != (w, h) {
@@ -209,7 +214,7 @@ impl App {
         });
         self.details = None;
         self.focus = None;
-        self.slideshow = false;
+        self.stop_slideshow();
         self.page = Page::Editor;
         self.want();
     }

@@ -199,6 +199,10 @@ pub struct App {
     pub full_screen: bool,
     pub maximized: bool,
     pub drag: Drag,
+    /// The part of a step of the wheel that was not used yet. A touchpad sends a step in many small parts.
+    wheel: f32,
+    /// The space that chose an entry of a menu comes once more as a letter, which must not be typed.
+    skip_space: bool,
     /// The window in units of 1/96 inch, and how many pixels one has.
     pub size: (f32, f32),
     pub scale: f32,
@@ -254,6 +258,8 @@ impl App {
             full_screen: false,
             maximized: false,
             drag: Drag::None,
+            wheel: 0.0,
+            skip_space: false,
             size: (0.0, 0.0),
             scale: 1.0,
             pixels: (0, 0),
@@ -313,7 +319,8 @@ impl App {
             None => {
                 let g = Rc::new(Gfx::new(self.window, self.pixels, self.scale)?);
                 self.gfx = Some(g.clone());
-                self.want();
+                // what was decoded while there was nothing to show it with
+                self.loaded();
                 g
             }
         };
@@ -779,7 +786,12 @@ impl App {
         let Some((x, y)) = self.mouse else { return };
         match self.page {
             Page::Viewer => self.zoom_at(1.2f32.powf(delta), x, y),
-            Page::Grid if ctrl => self.resize_tiles(delta),
+            Page::Grid if ctrl => {
+                let n = self.wheel_steps(delta);
+                if n != 0 {
+                    self.resize_tiles(n as f32);
+                }
+            }
             Page::Grid => self.scroll_by(-delta * 120.0),
             Page::Settings => {
                 self.scroll = (self.scroll - delta * 80.0).clamp(0.0, self.scroll_end);
@@ -787,10 +799,18 @@ impl App {
             }
             Page::Editor => {
                 if let Some(Act::Slide(s)) = self.hot {
-                    self.nudge(s, delta.signum() as i32);
+                    let n = self.wheel_steps(delta);
+                    if n != 0 {
+                        self.nudge(s, n.signum());
+                    }
                 }
             }
         }
+    }
+
+    /// Whole steps of the wheel. What is left of one is kept for the next time.
+    fn wheel_steps(&mut self, delta: f32) -> i32 {
+        whole_steps(&mut self.wheel, delta)
     }
 
     /// What the Tab key goes through.
@@ -808,6 +828,7 @@ impl App {
     /// Returns false for keys that mean nothing here.
     pub fn key(&mut self, vk: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         self.tip = false;
+        self.skip_space = false;
         if self.question.is_some() {
             return self.key_in_question(vk, ctrl, shift);
         }
@@ -820,6 +841,8 @@ impl App {
                 VK_RETURN | VK_SPACE => {
                     if let Some(a) = m.chosen.and_then(|c| m.items.get(c)).map(|i| i.0) {
                         self.act(a);
+                        // "Rename" opens a field, and the space of this press would be written into it
+                        self.skip_space = vk == VK_SPACE;
                     }
                 }
                 _ => return false,
@@ -884,6 +907,9 @@ impl App {
 
     /// A letter that was typed.
     pub fn typed(&mut self, unit: u16) {
+        if std::mem::take(&mut self.skip_space) && unit == b' ' as u16 {
+            return;
+        }
         if let Some(f) = self.question.as_mut().and_then(|q| q.field.as_mut()) {
             f.typed(unit);
             self.redraw();
@@ -1054,10 +1080,7 @@ impl App {
             Act::Maximize => self.later.push(Later::Maximize),
             Act::Close => self.later.push(Later::Close),
             Act::FullScreen => {
-                if self.slideshow {
-                    self.slideshow = false;
-                    self.stop_timer(T_SLIDE);
-                }
+                self.stop_slideshow();
                 self.later.push(Later::FullScreen(!self.full_screen));
             }
 
@@ -1124,7 +1147,12 @@ impl App {
                     self.later.push(Later::CopyPicture(p, quarter));
                 }
             }
-            Act::CopyFile => self.later.push(Later::CopyFiles(self.chosen())),
+            Act::CopyFile => {
+                let all = self.chosen();
+                if !all.is_empty() {
+                    self.later.push(Later::CopyFiles(all));
+                }
+            }
             Act::CopyPath => {
                 if let Some(p) = path {
                     self.later.push(Later::CopyText(p.to_string_lossy().into_owned()));
@@ -1202,6 +1230,7 @@ impl App {
                 }
             }
             Page::Grid => {
+                self.forget_far_thumbs();
                 self.grid.selected.clear();
                 self.page = Page::Viewer;
                 self.want();
@@ -1348,6 +1377,10 @@ impl App {
     }
 
     pub fn loaded(&mut self) {
+        // Nothing can take the pixels yet. They wait, or they would be thrown away and decoded again without end.
+        if self.gfx.is_none() {
+            return self.redraw();
+        }
         for d in self.loader.take() {
             match d.job.1 {
                 Want::Thumb(_) => self.thumb_loaded(d),
@@ -1357,6 +1390,18 @@ impl App {
         self.want();
         self.redraw();
     }
+}
+
+/// The whole steps in what was left of the wheel and what came now. The rest stays in `left`.
+fn whole_steps(left: &mut f32, delta: f32) -> i32 {
+    if delta * *left < 0.0 {
+        // the other way: what was left does not count any more
+        *left = 0.0;
+    }
+    *left += delta;
+    let whole = left.trunc();
+    *left -= whole;
+    whole as i32
 }
 
 /// What an action is called, and its key.
@@ -1556,6 +1601,20 @@ mod tests {
         assert!(f.key(VK_A, true, false) && f.key(VK_DELETE, false, false));
         assert_eq!(now(&f), "");
         assert!(f.key(VK_DELETE, false, false) && f.key(VK_LEFT, true, false));
+    }
+
+    #[test]
+    fn a_touchpad_makes_whole_steps() {
+        let mut left = 0.0;
+        // a mouse: one step each time
+        assert_eq!(whole_steps(&mut left, 1.0), 1);
+        assert_eq!(whole_steps(&mut left, -1.0), -1);
+        // a touchpad: a quarter each time
+        let steps: Vec<i32> = (0..8).map(|_| whole_steps(&mut left, 0.25)).collect();
+        assert_eq!(steps, [0, 0, 0, 1, 0, 0, 0, 1]);
+        assert_eq!(whole_steps(&mut left, 0.75), 0);
+        assert_eq!(whole_steps(&mut left, -0.5), 0);
+        assert_eq!(whole_steps(&mut left, -0.5), -1);
     }
 
     #[test]

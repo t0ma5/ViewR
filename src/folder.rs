@@ -83,7 +83,12 @@ pub fn list(folder: &Path, newest_first: bool, keep: Option<&Path>) -> Vec<PathB
 
 /// Whether two paths are the same file, by name. Windows ignores capital letters.
 pub fn same(a: &Path, b: &Path) -> bool {
-    a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    if a == b {
+        return true;
+    }
+    // letter by letter: it is asked for every file of a large folder, and new text for each would be slow
+    let (a, b) = (a.to_string_lossy(), b.to_string_lossy());
+    a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
 /// A name that is still free: "photo edited.jpg", then "photo edited 2.jpg".
@@ -133,5 +138,7 @@ mod tests {
         assert_eq!(good_name(" a.jpg. "), Some("a.jpg"));
         assert_eq!(good_name("a/b.jpg"), None);
         assert_eq!(good_name(" .. "), None);
+        assert!(same(Path::new("C:/Fotos/ÁRBOL.JPG"), Path::new("c:/fotos/árbol.jpg")));
+        assert!(!same(Path::new("C:/Fotos/a.jpg"), Path::new("C:/Fotos/a.jpeg")));
     }
 }

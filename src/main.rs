@@ -50,6 +50,10 @@ const OPEN_PATH: usize = 0x5669_6577;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// Where the window was before it went to full screen. None: it is not in full screen.
+    static BEFORE: std::cell::Cell<Option<WINDOWPLACEMENT>> = const { std::cell::Cell::new(None) };
+    /// ViewR was removed from Windows just now: nothing is written any more.
+    static REMOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Does something with the app. None when it is busy: Windows sometimes calls in the middle of a call.
@@ -201,6 +205,8 @@ unsafe fn measure(a: &mut App) {
     a.scale = GetDpiForWindow(a.window).max(96) as f32 / 96.0;
     a.pixels = (r.right.max(1) as u32, r.bottom.max(1) as u32);
     a.size = (a.pixels.0 as f32 / a.scale, a.pixels.1 as f32 / a.scale);
+    // on a screen larger than the main one, photos are decoded for the window
+    a.fit = (a.fit.0.max(a.pixels.0), a.fit.1.max(a.pixels.1));
     a.maximized = IsZoomed(a.window).as_bool();
 }
 
@@ -278,7 +284,10 @@ unsafe fn perform(window: HWND, l: Later) {
             }
         }
         Later::Remove => {
+            // the settings of the installed one are gone with it, and closing must not write them again
+            let installed = setup::is_installed_copy();
             if setup::uninstall(false) {
+                REMOVED.set(installed);
                 with(|a| a.later.push(Later::Close));
             }
         }
@@ -305,9 +314,6 @@ unsafe fn perform(window: HWND, l: Later) {
 }
 
 unsafe fn full_screen(window: HWND, on: bool) {
-    thread_local! {
-        static BEFORE: std::cell::Cell<Option<WINDOWPLACEMENT>> = const { std::cell::Cell::new(None) };
-    }
     if with(|a| std::mem::replace(&mut a.full_screen, on)) == Some(on) {
         return;
     }
@@ -344,6 +350,8 @@ unsafe fn remember_place(window: HWND) {
     if GetWindowPlacement(window, &mut p).is_err() {
         return;
     }
+    // in full screen the window says it is as large as the screen: what it was before counts
+    let p = BEFORE.get().unwrap_or(p);
     // its numbers count from the corner of the work area, not of the screen
     let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     let _ = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut m);
@@ -469,6 +477,10 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
             DONE
         }
         WM_SIZE => {
+            // a minimized window has no size, and nothing is drawn or loaded for it
+            if w.0 == SIZE_MINIMIZED as usize {
+                return DONE;
+            }
             with(|a| {
                 measure(a);
                 a.want();
@@ -637,7 +649,9 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
 
         WM_CLOSE => {
             if with(|a| a.may_close()).unwrap_or(false) {
-                remember_place(window);
+                if !REMOVED.get() {
+                    remember_place(window);
+                }
                 let _ = DestroyWindow(window);
             }
             DONE

@@ -249,7 +249,7 @@ pub fn uninstall(quiet: bool) -> bool {
                 .spawn()
                 .is_ok();
     } else {
-        good &= clean();
+        good &= clean_within(100);
     }
     if !quiet {
         let t = if good { text::removed() } else { text::not_removed() };
@@ -260,9 +260,15 @@ pub fn uninstall(quiet: bool) -> bool {
 
 /// Removes the program files of the installed ViewR. Only ours: if someone put something else there, it stays.
 pub fn clean() -> bool {
+    // The ViewR that asked for it ends only when its message is closed, and that can take a while.
+    clean_within(3_000)
+}
+
+/// `tries`: ten of them are a second.
+fn clean_within(tries: u32) -> bool {
     let Some(d) = folder_of_apps() else { return false };
     let exe = d.join("ViewR.exe");
-    for _ in 0..100 {
+    for _ in 0..tries {
         for f in ["ViewR.exe", "ViewR.old", "ViewR.new"] {
             let _ = std::fs::remove_file(d.join(f));
         }
