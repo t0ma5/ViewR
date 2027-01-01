@@ -17,6 +17,18 @@ ViewR opens pictures on Windows. Dark, flat and quiet, so that only the photo ha
 
 ![The editor: a photo with a crop frame, and sliders at the right](docs/pictures/editor.png)
 
+## Speed and size
+
+One JPEG photo with 12 megapixels, opened on one PC (Snapdragon X, 16 GB, Windows 11):
+
+| | Photo on screen | Memory | Program file |
+|---|---|---|---|
+| **ViewR** | **139 ms** | **114 MB** | **4.9 MB** |
+| [ViewRS](https://github.com/pandaJS404/ViewRS), built for ARM64 | 162 ms | 373 MB | 18.4 MB |
+| [ImageGlass](https://github.com/d2phap/ImageGlass) | 363 ms | 242 MB | not measured |
+
+The time is from starting the program until the photo can be seen, the median of five starts. Measured in January 2027 with [`tools/measure.ps1`](tools/measure.ps1). Other PCs and photos give other numbers.
+
 ## Get it
 
 ViewR is made for Windows 11 on ARM64, for example PCs with a Snapdragon. Other PCs have to wait: the x64 version is built and tested with each change, but not published yet.
