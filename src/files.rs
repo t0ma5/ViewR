@@ -314,7 +314,7 @@ pub fn copy_picture(window: HWND, p: &Pixels) -> bool {
     let mut rows = vec![0u8; stride * p.h as usize];
     // from the bottom up
     for (to, from) in rows.chunks_exact_mut(stride).rev().zip(p.data.chunks_exact(p.w as usize * 4)) {
-        for (t, c) in to.chunks_exact_mut(3).zip(from.as_chunks::<4>().0) {
+        for (t, c) in to.as_chunks_mut::<3>().0.iter_mut().zip(from.as_chunks::<4>().0) {
             let white = 255 - c[3];
             t.copy_from_slice(&[c[0].saturating_add(white), c[1].saturating_add(white), c[2].saturating_add(white)]);
         }

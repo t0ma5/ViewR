@@ -71,7 +71,12 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, Fail> {
 /// `fit`: no larger than this, in pixels. None: as it is.
 pub fn load(path: &Path, fit: Option<(u32, u32)>) -> Result<Loaded, Fail> {
     let bytes = read_file(path)?;
-    decode(&bytes, folder::is_raw(path), fit)
+    // every Windows has a decoder for these, so it is the file
+    const USUAL: [&str; 10] = ["jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff"];
+    decode(&bytes, folder::is_raw(path), fit).map_err(|why| match why {
+        Fail::NoCodec if USUAL.contains(&folder::ending(path).as_str()) => Fail::Damaged,
+        _ => why,
+    })
 }
 
 pub fn decode(bytes: &[u8], raw: bool, fit: Option<(u32, u32)>) -> Result<Loaded, Fail> {

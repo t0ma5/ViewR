@@ -131,7 +131,7 @@ unsafe fn run(path: Option<PathBuf>, settings: Settings, turn: Option<HANDLE>) {
         lpfnWndProc: Some(on_message),
         hInstance: module,
         // the icon has the number 1 in the program file
-        hIcon: LoadIconW(Some(module), PCWSTR(1 as *const u16)).unwrap_or_default(),
+        hIcon: LoadIconW(Some(module), PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default(),
         hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
         lpszClassName: CLASS,
         ..Default::default()

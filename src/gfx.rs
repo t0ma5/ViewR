@@ -642,6 +642,7 @@ pub mod icons {
     pub const UNDO: &str = "M5 9.5h9a5 5 0 0 1 0 10H8M8.5 6L5 9.5L8.5 13";
     pub const REDO: &str = "M19 9.5h-9a5 5 0 0 0 0 10H16M15.5 6L19 9.5L15.5 13";
     pub const MIRROR: &str = "M12 4v16M9 7.5v9h-5.5zM15 7.5v9h5.5z";
+    #[cfg(test)]
     pub const ALL: [&str; 15] =
         [BACK, CLOSE, MINIMIZE, MAXIMIZE, RESTORE, MORE, LEFT, RIGHT, GRID, EDIT, TURN, TRASH, UNDO, REDO, MIRROR];
 }

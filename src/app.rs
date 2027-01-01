@@ -370,7 +370,7 @@ impl App {
         self.hits.push((r, act));
     }
 
-    /// A button with a border. Returns its width.
+    /// A button with a border.
     pub fn button(&mut self, g: &Gfx, word: &str, r: R, act: Act, strong: bool, look: Look) {
         if self.hot == Some(act) {
             g.fill(r, look.second);
@@ -379,7 +379,7 @@ impl App {
         if self.focus == Some(act) {
             g.frame(r.inset(3.0, 3.0), look.text);
         }
-        g.text_middle(word, Style::Button, look.text, r.inset(8.0, 0.0));
+        g.text_middle(word, Style::Button, look.text, r.inset(3.0, 0.0));
         self.hits.push((r, act));
     }
 
