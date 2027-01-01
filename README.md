@@ -25,7 +25,7 @@ One JPEG photo with 12 megapixels, opened on one PC (Snapdragon X, 16 GB, Window
 |---|---|---|---|
 | **ViewR** | **146 ms** | **115 MB** | **4.9 MB** |
 | [ViewRS](https://github.com/pandaJS404/ViewRS), built for ARM64 | 162 ms | 373 MB | 18.4 MB |
-| [ImageGlass](https://github.com/d2phap/ImageGlass) 10.1, ARM64 | 293 ms | 191 MB | 109 MB, download 44 MB |
+| [ImageGlass](https://github.com/d2phap/ImageGlass) 10.1, ARM64 | 293 ms | 191 MB | 109 MB |
 
 The time is from starting the program until the photo can be seen, the median of five starts. ImageGlass opens over 90 formats and has printing, themes and plugins, which is a part of its size. Measured in January 2027 with [`tools/measure.ps1`](tools/measure.ps1). Other PCs and photos give other numbers.
 
