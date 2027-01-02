@@ -5,6 +5,8 @@ use crate::gfx::{icons, Gfx, Look, Style, R};
 use crate::setup::{standing, Standing, VERSION};
 use crate::text;
 
+const SWITCH: f32 = 40.0;
+
 enum Row {
     Group(&'static str),
     /// Name, note, and a switch when it has one.
@@ -72,10 +74,18 @@ impl App {
         self.title(g, icons::BACK, Act::Back, text::settings(), right, look);
     }
 
+    /// A square switch. `right` is where it ends, `m` its middle.
+    pub fn switch(g: &Gfx, right: f32, m: f32, on: bool, look: Look) {
+        let b = R::new(right - SWITCH, m - 11.0, right, m + 11.0);
+        let color = if on { look.text } else { look.quiet };
+        g.frame(b, color);
+        let l = if on { b.r - 18.0 } else { b.l + 4.0 };
+        g.fill(R::new(l, b.t + 4.0, l + 14.0, b.b - 4.0), color);
+    }
+
     /// Returns where the next one begins.
     #[allow(clippy::too_many_arguments)]
     fn setting(&mut self, g: &Gfx, name: &str, note: &str, act: Act, on: Option<bool>, at: R, look: Look) -> f32 {
-        const SWITCH: f32 = 40.0;
         let end = at.r - SIDE - if on.is_some() { SWITCH + 24.0 } else { 0.0 };
         let text_w = end - at.l - SIDE;
         let note_h = if note.is_empty() { 0.0 } else { g.measure(note, Style::Note, text_w, true).1 + 2.0 };
@@ -93,11 +103,7 @@ impl App {
             g.block(note, Style::Note, look.quiet, R::new(at.l + SIDE, t + 26.0, end, r.b));
         }
         if let Some(on) = on {
-            let m = r.middle().1;
-            let b = R::new(at.r - SIDE - SWITCH, m - 11.0, at.r - SIDE, m + 11.0);
-            g.frame(b, if on { look.text } else { look.quiet });
-            let k = if on { R::new(b.r - 18.0, b.t + 4.0, b.r - 4.0, b.b - 4.0) } else { R::new(b.l + 4.0, b.t + 4.0, b.l + 18.0, b.b - 4.0) };
-            g.fill(k, if on { look.text } else { look.quiet });
+            App::switch(g, at.r - SIDE, r.middle().1, on, look);
         }
         self.hits.push((r, act));
         r.b

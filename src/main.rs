@@ -7,6 +7,8 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
 mod app;
+mod background;
+mod compare;
 mod decode;
 mod edit;
 mod editor;
@@ -17,13 +19,14 @@ mod grid;
 mod loader;
 mod meta;
 mod page;
+mod picks;
 mod save;
 mod settings;
 mod setup;
 mod text;
 mod viewer;
 
-use app::{Act, App, Later, BAR, WM_DONE, WM_LISTED, WM_SAVED};
+use app::{Act, App, Later, BAR, WM_DONE, WM_FINISHED, WM_LISTED, WM_SAVED};
 use loader::{Loader, Want};
 use settings::Settings;
 use std::cell::RefCell;
@@ -68,7 +71,9 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     }
     if has("--clean") {
-        std::process::exit(!setup::clean() as i32);
+        let good = setup::clean();
+        setup::remove_helper();
+        std::process::exit(!good as i32);
     }
     if has("--install") {
         std::process::exit(setup::install().is_err() as i32);
@@ -291,12 +296,11 @@ unsafe fn perform(window: HWND, l: Later) {
                 with(|a| a.later.push(Later::Close));
             }
         }
-        Later::CopyPicture(p, quarter) => {
-            let turned = [1, 6, 3, 8][quarter as usize % 4];
-            // a JPEG has the turn in the file already
-            let turned = if viewer::is_jpeg(&p) { 1 } else { turned };
-            let good = decode::load(&p, None).is_ok_and(|l| files::copy_picture(window, &decode::turn(l.pixels, turned)));
-            say(good, text::picture_copied(), text::not_copied());
+        Later::PutPicture(p) => say(files::put_picture(window, &p), text::picture_copied(), text::not_copied()),
+        Later::SendTo(all, moved) => {
+            if let Some(to) = files::choose_folder(window) {
+                with(|a| a.send_in_background(all, to, moved));
+            }
         }
         Later::CopyFiles(all) => say(files::copy_files(window, &all), text::file_copied(), text::not_copied()),
         Later::CopyText(t) => say(files::copy_text(window, &t), text::path_copied(), text::not_copied()),
@@ -466,7 +470,7 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
         }
         WM_GETMINMAXINFO => {
             let s = GetDpiForWindow(window).max(96) as i32;
-            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 420 * s / 96, y: 320 * s / 96 };
+            (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 420 * s / 96, y: 400 * s / 96 };
             DONE
         }
         WM_ERASEBKGND => Some(LRESULT(1)),
@@ -479,6 +483,7 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
         WM_SIZE => {
             // a minimized window has no size, and nothing is drawn or loaded for it
             if w.0 == SIZE_MINIMIZED as usize {
+                with(|a| a.trim());
                 return DONE;
             }
             with(|a| {
@@ -518,6 +523,10 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
         }
         WM_SAVED => {
             with(|a| a.saved());
+            DONE
+        }
+        WM_FINISHED => {
+            with(|a| a.finished());
             DONE
         }
 
@@ -576,6 +585,7 @@ unsafe fn handle(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> 
                     match a.page {
                         app::Page::Viewer if a.current().is_some() => a.step(if back { -1 } else { 1 }),
                         app::Page::Viewer => {}
+                        app::Page::Compare => a.compare_step(if back { -1 } else { 1 }),
                         _ if back => a.act(Act::Back),
                         _ => {}
                     }

@@ -11,6 +11,9 @@ const EXIF_POINTER: u16 = 0x8769;
 const WIDTH: u16 = 0xA002;
 const HEIGHT: u16 = 0xA003;
 const COLOR_SPACE: u16 = 0xA001;
+const MAKER_NOTE: u16 = 0x927C;
+const THUMB: u16 = 0x0201;
+const THUMB_LENGTH: u16 = 0x0202;
 
 pub fn read(bytes: &[u8]) -> Option<Exif> {
     Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()
@@ -92,7 +95,9 @@ fn put32(data: &mut [u8], at: usize, n: u32, little: bool) {
 }
 
 /// The facts of a photo for its edited version: upright, the new size, without the small picture of before.
-pub fn for_saving(e: &Exif, width: u32, height: u32) -> Option<Vec<u8>> {
+/// `hide`: something was covered in the photo, so nothing may stay that could show it: not even what the camera's maker
+/// put there, which can hold a small picture, too.
+pub fn for_saving(e: &Exif, width: u32, height: u32, hide: bool) -> Option<Vec<u8>> {
     let mut data = e.buf().to_vec();
     let t = Tiff::new(&data)?;
     let little = t.little;
@@ -104,11 +109,29 @@ pub fn for_saving(e: &Exif, width: u32, height: u32) -> Option<Vec<u8>> {
     const SRGB: u32 = 1;
     let sizes = [(WIDTH, width), (HEIGHT, height), (COLOR_SPACE, SRGB)]
         .map(|(tag, n)| inner.and_then(|list| t.entry(list, tag)).and_then(|at| Some((at, t.u16(at + 2)?, n))));
+    // the small picture itself, not only the way to it
+    let mut old: Vec<(usize, usize)> = Vec::new();
+    if let Some(list) = next.and_then(|at| t.u32(at)).map(|n| n as usize).filter(|n| *n > 0) {
+        let number = |tag| t.entry(list, tag).and_then(|at| if t.u16(at + 2)? == 3 { t.u16(at + 8).map(u32::from) } else { t.u32(at + 8) });
+        if let (Some(at), Some(len)) = (number(THUMB), number(THUMB_LENGTH)) {
+            old.push((at as usize, len as usize));
+        }
+    }
+    if hide {
+        if let Some(at) = inner.and_then(|list| t.entry(list, MAKER_NOTE)) {
+            old.push((t.u32(at + 8)? as usize, t.u32(at + 4)? as usize));
+        }
+    }
     if let Some(at) = orientation {
         put16(&mut data, at + 8, 1, little);
     }
     if let Some(at) = next {
         put32(&mut data, at, 0, little);
+    }
+    let end = data.len();
+    for (at, len) in old {
+        let from = at.min(end);
+        data[from..at.saturating_add(len).clamp(from, end)].fill(0);
     }
     for (at, kind, n) in sizes.into_iter().flatten() {
         const SHORT: u16 = 3;
@@ -231,6 +254,61 @@ pub fn turn_jpeg(jpeg: &[u8], o: u16) -> Option<Vec<u8>> {
     let mut without = jpeg[..start].to_vec();
     without.extend_from_slice(&jpeg[end..]);
     put_into_jpeg(&without, &tiff)
+}
+
+/// The same JPEG without anything it says about itself: no place, no time, no camera, no small pictures, and nothing
+/// behind its end, where phones put short videos. The picture itself is not touched. Colors and the way it is turned stay.
+/// None when the file is not as it should be.
+pub fn without_facts(jpeg: &[u8]) -> Option<Vec<u8>> {
+    if !jpeg.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let o = read(jpeg).map_or(1, |e| orientation(&e));
+    let mut out = vec![0xFF, 0xD8];
+    let mut at = 2;
+    loop {
+        let marker = *jpeg.get(at + 1)?;
+        if jpeg[at] != 0xFF {
+            return None;
+        }
+        match marker {
+            0xFF => at += 1,
+            0xD9 => {
+                out.extend([0xFF, 0xD9]);
+                break;
+            }
+            _ => {
+                let len = u16::from_be_bytes([*jpeg.get(at + 2)?, *jpeg.get(at + 3)?]) as usize;
+                let end = at + 2 + len;
+                let part = jpeg.get(at..end).filter(|_| len >= 2)?;
+                let inside = &part[4.min(part.len())..];
+                let keep = match marker {
+                    0xE0 => inside.starts_with(b"JFIF\0"),
+                    0xE2 => inside.starts_with(b"ICC_PROFILE\0"),
+                    0xEE => inside.starts_with(b"Adobe"),
+                    0xE1..=0xEF | 0xFE => false,
+                    _ => true,
+                };
+                if keep {
+                    out.extend_from_slice(part);
+                }
+                at = end;
+                if marker == 0xDA {
+                    // the picture itself, up to the next part: in it, FF is followed by 0 or by a mark to start again
+                    let from = at;
+                    while !(*jpeg.get(at)? == 0xFF && !matches!(*jpeg.get(at + 1)?, 0 | 0xD0..=0xD7 | 0xFF)) {
+                        at += 1;
+                    }
+                    out.extend_from_slice(&jpeg[from..at]);
+                }
+            }
+        }
+    }
+    if o == 1 {
+        Some(out)
+    } else {
+        turn_jpeg(&out, o)
+    }
 }
 
 // ---- PNG ----
@@ -436,7 +514,7 @@ mod tests {
         let e = read(&j).unwrap();
         assert_eq!(orientation(&e), 8);
         assert_eq!(words(&e.get_field(Tag::Make, In::PRIMARY).unwrap().value).unwrap(), "Nokia");
-        let saved = for_saving(&e, 10, 20).unwrap();
+        let saved = for_saving(&e, 10, 20, true).unwrap();
         let again = read(&put_into_jpeg(&bare(), &saved).unwrap()).unwrap();
         assert_eq!(orientation(&again), 1);
         assert!(again.get_field(Tag::Make, In::PRIMARY).is_some());
@@ -453,6 +531,37 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_left_of_the_facts() {
+        let mut j = turn_jpeg(&bare(), 6).unwrap();
+        // a comment, and a video behind the end
+        j.splice(2..2, [0xFF, 0xFE, 0, 8, b'S', b'E', b'C', b'R', b'E', b'T']);
+        j.extend(b"SECRET");
+        let clean = without_facts(&j).unwrap();
+        assert!(!clean.windows(6).any(|w| w == b"SECRET"));
+        assert!(clean.ends_with(&[0xFF, 0xDA, 0, 2, 9, 9, 0xFF, 0xD9]));
+        assert_eq!(orientation_of(&clean), 6);
+        let plain = without_facts(&bare()).unwrap();
+        assert!(read(&plain).is_none() && !plain.windows(4).any(|w| w == b"Exif"));
+        for cut in 0..j.len() - 8 {
+            assert!(without_facts(&j[..cut]).is_none(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn the_old_small_picture_goes() {
+        // little endian: an empty list, then one that points to the small picture
+        let mut t = Vec::from(*b"II\x2a\0\x08\0\0\0\0\0\x0e\0\0\0\x02\0");
+        t.extend([0x01, 0x02, 4, 0, 1, 0, 0, 0, 44, 0, 0, 0]);
+        t.extend([0x02, 0x02, 4, 0, 1, 0, 0, 0, 6, 0, 0, 0]);
+        t.extend([0, 0, 0, 0]);
+        assert_eq!(t.len(), 44);
+        t.extend(b"SECRET");
+        let e = read(&put_into_jpeg(&bare(), &t).unwrap()).unwrap();
+        let saved = for_saving(&e, 1, 1, false).unwrap();
+        assert!(!saved.windows(6).any(|w| w == b"SECRET"));
+    }
+
+    #[test]
     fn saved_photos_say_srgb() {
         // little endian: the first list points to the second one, which says Adobe RGB
         let mut t = Vec::from(*b"II\x2a\0\x08\0\0\0\x01\0");
@@ -463,7 +572,7 @@ mod tests {
         let space = |e: &Exif| e.get_field(Tag::ColorSpace, In::PRIMARY).and_then(|f| f.value.get_uint(0));
         let e = read(&put_into_jpeg(&bare(), &t).unwrap()).unwrap();
         assert_eq!(space(&e), Some(2));
-        let saved = for_saving(&e, 10, 20).unwrap();
+        let saved = for_saving(&e, 10, 20, false).unwrap();
         assert_eq!(space(&read(&put_into_jpeg(&bare(), &saved).unwrap()).unwrap()), Some(1));
     }
 
@@ -492,7 +601,7 @@ mod tests {
                 let _ = turn_jpeg(&bad, 3);
                 let _ = largest_jpeg(&bad);
                 if let Some(e) = read(&bad) {
-                    let _ = for_saving(&e, 1, 1);
+                    let _ = for_saving(&e, 1, 1, true);
                 }
             }
         }

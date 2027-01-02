@@ -46,6 +46,9 @@ Start-Sleep -Seconds 1
 Invoke-ViewR $place '--uninstall', '--quiet'
 for ($i = 0; $i -lt 50 -and (Test-Path (Split-Path $place)); $i++) { Start-Sleep -Milliseconds 200 }
 Assert-That (-not (Test-Path (Split-Path $place))) "its folder is gone $(Get-ChildItem (Split-Path $place) -ErrorAction Ignore)"
+$helper = Join-Path ([IO.Path]::GetTempPath()) 'ViewR-remove.exe'
+for ($i = 0; $i -lt 50 -and (Test-Path $helper); $i++) { Start-Sleep -Milliseconds 200 }
+Assert-That (-not (Test-Path $helper)) 'its helper is gone'
 Assert-That (-not (Test-Path $apps)) 'it is not in the list of apps'
 Assert-That (-not (Test-Path $link)) 'it is not in the start menu'
 Assert-That ($null -eq (Get-Value 'Software/RegisteredApplications' 'ViewR')) 'it is not in the default apps'

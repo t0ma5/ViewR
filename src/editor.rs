@@ -16,6 +16,7 @@ pub enum Tab {
     Crop,
     Colors,
     Size,
+    Blocks,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,6 +53,8 @@ pub struct Editor {
     place: R,
     saved: Option<Receiver<Option<PathBuf>>>,
     replacing: bool,
+    /// Saved without place and camera.
+    clean: bool,
 }
 
 impl Editor {
@@ -76,7 +79,7 @@ impl Editor {
 
     fn remember(&mut self) {
         if self.past.last() != Some(&self.edit) {
-            self.past.push(self.edit);
+            self.past.push(self.edit.clone());
         }
         if self.past.len() > 200 {
             self.past.remove(0);
@@ -137,7 +140,7 @@ fn kind_for(path: &Path, p: &Pixels) -> save::Kind {
 }
 
 /// Decodes the whole photo, changes it and writes it. Returns where it is now.
-pub fn save_photo(path: &Path, e: &Edit, replace: bool) -> Option<PathBuf> {
+pub fn save_photo(path: &Path, e: &Edit, replace: bool, clean: bool) -> Option<PathBuf> {
     let bytes = decode::read_file(path).ok()?;
     let l = decode::decode(&bytes, folder::is_raw(path), None).ok()?;
     // too large to hold whole: it was made smaller, and that must never take the place of the whole one
@@ -154,8 +157,8 @@ pub fn save_photo(path: &Path, e: &Edit, replace: bool) -> Option<PathBuf> {
     // In TIFF and RAW the facts are the file itself, with the photo in it. They would not fit.
     let is_tiff = bytes.starts_with(b"II") || bytes.starts_with(b"MM");
     let facts = meta::read(&bytes)
-        .filter(|_| !is_tiff)
-        .and_then(|f| meta::for_saving(&f, p.w, p.h))
+        .filter(|_| !is_tiff && !clean)
+        .and_then(|f| meta::for_saving(&f, p.w, p.h, !e.blocks.is_empty()))
         .filter(|f| f.len() < 65_000);
     drop(bytes);
     let new = save::encode(&p, kind, facts.as_deref()).ok()?;
@@ -164,11 +167,30 @@ pub fn save_photo(path: &Path, e: &Edit, replace: bool) -> Option<PathBuf> {
         files::changed(path, false);
         return Some(path.to_path_buf());
     }
+    let word = if clean { text::clean_word() } else { text::copy_word() };
+    write_copy(path, word, kind.ending(), &new)
+}
+
+/// A copy without place, time and camera. A JPEG keeps its picture as it is, others are saved anew.
+pub fn clean_copy(path: &Path, quarter: u8) -> Option<PathBuf> {
+    if is_jpeg(path) {
+        let bytes = decode::read_file(path).ok()?;
+        if let Some(new) = meta::without_facts(&bytes) {
+            return write_copy(path, text::clean_word(), "jpg", &new);
+        }
+    }
+    let mut e = Edit::default();
+    (0..quarter).for_each(|_| e.turn_right());
+    save_photo(path, &e, false, true)
+}
+
+/// Writes a new file beside the photo, under a name that is free.
+fn write_copy(path: &Path, word: &str, ending: &str, new: &[u8]) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_string_lossy();
     // another program may take the free name in this moment
     for _ in 0..5 {
-        let to = folder::free_name(path.parent()?, &stem, text::copy_word(), kind.ending());
-        match save::new_file(&to, &new) {
+        let to = folder::free_name(path.parent()?, &stem, word, ending);
+        match save::new_file(&to, new) {
             Ok(()) => {
                 files::changed(&to, true);
                 return Some(to);
@@ -183,12 +205,28 @@ pub fn save_photo(path: &Path, e: &Edit, replace: bool) -> Option<PathBuf> {
 impl App {
     pub fn open_editor(&mut self) {
         let Some(path) = self.current().cloned() else { return };
-        let Some((quarter, moves)) = self.photo().filter(|p| p.picture.is_ok()).map(|p| (p.quarter, p.moves)) else {
+        if !self.photo().is_some_and(|p| p.picture.is_ok()) {
+            return self.say(text::cant_edit());
+        }
+        if self.opening.as_ref() != Some(&path) {
+            self.opening = Some(path.clone());
+            self.load_for_editor(path);
+        }
+    }
+
+    /// The small photo is there: the editor opens, unless someone went on to another photo meanwhile.
+    pub fn editor_loaded(&mut self, path: PathBuf, loaded: Result<decode::Loaded, decode::Fail>) {
+        if self.opening.as_ref() != Some(&path) {
+            return;
+        }
+        self.opening = None;
+        if self.page != Page::Viewer || self.current() != Some(&path) || self.question.is_some() || self.is_busy(&path) {
+            return;
+        }
+        let Ok(l) = loaded else {
             return self.say(text::cant_edit());
         };
-        let Ok(l) = decode::load(&path, Some((1600, 1200))) else {
-            return self.say(text::cant_edit());
-        };
+        let (quarter, moves) = self.photo().map_or((0, l.moves), |p| (p.quarter, p.moves || l.moves));
         let mut edit = Edit::default();
         // a JPEG has the turn in the file already
         if !is_jpeg(&path) {
@@ -211,6 +249,7 @@ impl App {
             place: R::default(),
             saved: None,
             replacing: false,
+            clean: false,
         });
         self.details = None;
         self.focus = None;
@@ -231,7 +270,7 @@ impl App {
 
     fn change_edit(&mut self, f: impl FnOnce(&mut Editor)) {
         if let Some(e) = self.editor.as_mut().filter(|e| !e.saving()) {
-            let before = e.edit;
+            let before = e.edit.clone();
             e.remember();
             f(e);
             if e.edit == before {
@@ -361,6 +400,44 @@ impl App {
         e.edit.crop = edit::drag(from, sides, dx / pw, dy / ph, ratio, least);
     }
 
+    // ---- blocks ----
+
+    fn between(place: R, a: (f32, f32), b: (f32, f32)) -> R {
+        let (x, y) = (|v: f32| v.clamp(place.l, place.r), |v: f32| v.clamp(place.t, place.b));
+        R::new(x(a.0.min(b.0)), y(a.1.min(b.1)), x(a.0.max(b.0)), y(a.1.max(b.1)))
+    }
+
+    /// Drawn: a new block. Only pressed: the one that is there goes.
+    pub fn end_block(&mut self, from: (f32, f32), to: (f32, f32)) {
+        self.change_edit(|e| {
+            let (w, h) = e.full;
+            let (p, c) = (e.place, e.edit.crop);
+            // what is on the screen is only the part that stays after cropping
+            let share = |x: f32, y: f32| {
+                let (x, y) = ((x - p.l) / p.w().max(1.0), (y - p.t) / p.h().max(1.0));
+                (c[0] + x * (c[2] - c[0]), c[1] + y * (c[3] - c[1]))
+            };
+            let r = App::between(p, from, to);
+            if r.w() >= 4.0 && r.h() >= 4.0 {
+                let corners = [(r.l, r.t), (r.r, r.t), (r.r, r.b), (r.l, r.b)];
+                let block = corners.map(|(x, y)| share(x, y)).map(|(x, y)| e.edit.source_of(x, y, w, h));
+                e.edit.blocks.push(block);
+            } else {
+                let (x, y) = share(to.0, to.1);
+                let at = e.edit.source_of(x, y, w, h);
+                if let Some(i) = e.edit.blocks.iter().rposition(|b| edit::is_in(b, at, w, h)) {
+                    e.edit.blocks.remove(i);
+                }
+            }
+        });
+    }
+
+    pub fn edit_clean(&mut self) {
+        if let Some(e) = self.editor.as_mut().filter(|e| !e.saving()) {
+            e.clean = !e.clean;
+        }
+    }
+
     // ---- saving ----
 
     pub fn save(&mut self, replace: bool) {
@@ -370,12 +447,12 @@ impl App {
             return;
         }
         let (send, receive) = channel();
-        let (path, edit) = (e.path.clone(), e.edit);
+        let (path, edit, clean) = (e.path.clone(), e.edit.clone(), e.clean);
         e.saved = Some(receive);
         e.replacing = replace;
         std::thread::spawn(move || {
             decode::start_thread();
-            let _ = send.send(save_photo(&path, &edit, replace));
+            let _ = send.send(save_photo(&path, &edit, replace, clean));
             let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_SAVED, WPARAM(0), LPARAM(0)) };
         });
         self.redraw();
@@ -423,13 +500,13 @@ impl App {
 
         // while cropping the whole photo is there, else only what stays
         let cropping = e.tab == Tab::Crop;
-        let mut shown = Edit { size: 100, ..e.edit };
+        let mut shown = Edit { size: 100, ..e.edit.clone() };
         if cropping {
             shown.crop = Edit::default().crop;
         }
         if e.picture.as_ref().is_none_or(|p| p.0 != shown) {
             if let Ok(p) = g.upload(&apply(e.small.clone(), &shown)) {
-                e.picture = Some((shown, p));
+                e.picture = Some((shown.clone(), p));
             }
         }
         if let Some((_, p)) = &e.picture {
@@ -440,8 +517,17 @@ impl App {
             let (l, t) = (g.snap(mx - pw / 2.0), g.snap(my - ph / 2.0));
             e.place = R::new(l, t, l + pw, t + ph);
             g.photo(p, e.place, true, 0.0);
-            if cropping {
-                self.paint_crop(g, &e);
+            match e.tab {
+                Tab::Crop => self.paint_crop(g, &e),
+                Tab::Blocks => {
+                    if let Drag::Block { from, to } = self.drag {
+                        let r = App::between(e.place, from, to);
+                        g.fill(r, 0x000000);
+                        g.frame(r, DARK.text);
+                    }
+                    self.hits.push((e.place, Act::BlockArea));
+                }
+                _ => {}
             }
         }
 
@@ -520,13 +606,23 @@ impl App {
         self.hits.push((r, Act::Nothing));
         let (l, right) = (r.l + SIDE, r.r - SIDE);
 
-        let mut x = l;
-        for (t, word) in [(Tab::Crop, text::crop()), (Tab::Colors, text::colors()), (Tab::Size, text::size())] {
+        let (mut x, mut top) = (l, r.t);
+        let tabs = [
+            (Tab::Crop, text::crop()),
+            (Tab::Colors, text::colors()),
+            (Tab::Size, text::size()),
+            (Tab::Blocks, text::blocks()),
+        ];
+        for (t, word) in tabs {
             let tw = g.width(word, Style::Button);
+            if x + tw > right + 1.0 {
+                // long words go on in a second row
+                (x, top) = (l, top + 36.0);
+            }
             let on = e.tab == t;
             let act = Act::Tab(t);
             let bright = on || self.hot == Some(act) || self.focus == Some(act);
-            let b = R::new(x - 10.0, r.t, x + tw + 10.0, r.t + 48.0);
+            let b = R::new(x - 10.0, top, x + tw + 10.0, top + 48.0);
             g.text(word, Style::Button, if bright { look.text } else { look.quiet }, R::new(x, b.t, x + tw + 4.0, b.b));
             if on {
                 g.fill(R::new(x, b.b - 12.0, x + tw, b.b - 10.0), look.text);
@@ -537,7 +633,7 @@ impl App {
             self.hits.push((b, act));
             x += tw + 24.0;
         }
-        let mut y = r.t + 60.0;
+        let mut y = top + 60.0;
         match e.tab {
             Tab::Crop => {
                 let names = |i: usize| match SHAPES[i] {
@@ -562,7 +658,7 @@ impl App {
                     self.icon_button(g, icon, b, act, look);
                 }
                 y += 60.0;
-                let (w, h) = Edit { size: 100, ..e.edit }.result(e.full.0, e.full.1);
+                let (w, h) = Edit { size: 100, ..e.edit.clone() }.result(e.full.0, e.full.1);
                 let t = text::dimensions_of(w, h);
                 g.text(&t, Style::Note, look.quiet, R::new(l, y, right, y + 20.0));
             }
@@ -582,6 +678,23 @@ impl App {
                 let t = text::dimensions_of(w, h);
                 g.text(&t, Style::Name, look.text, R::new(l, y, right, y + 24.0));
             }
+            Tab::Blocks => {
+                y += g.block(text::blocks_note(), Style::Menu, look.text, R::new(l, y, right, y + 200.0)) + 10.0;
+                g.block(text::blocks_safe(), Style::Note, look.quiet, R::new(l, y, right, y + 100.0));
+            }
+        }
+        // for all tabs, at the bottom
+        let row = R::new(r.l + g.thin(), r.b - 56.0, r.r, r.b);
+        if row.t > r.t + 300.0 {
+            if self.hot == Some(Act::Clean) {
+                g.fill(row, look.second);
+            }
+            if self.focus == Some(Act::Clean) {
+                g.frame(row, look.text);
+            }
+            g.text(text::clean(), Style::Menu, look.text, R::new(l, row.t, right - 52.0, row.b));
+            App::switch(g, right, row.middle().1, e.clean, look);
+            self.hits.push((row, Act::Clean));
         }
     }
 
@@ -627,7 +740,7 @@ mod tests {
         let b = save::encode(&sample(400, 200), save::Kind::Jpeg, None).unwrap();
         std::fs::write(&p, meta::turn_jpeg(&b, 1).unwrap()).unwrap();
         let e = Edit { crop: [0.5, 0.5, 1.0, 1.0], size: 50, ..Edit::default() };
-        let copy = save_photo(&p, &e, false).unwrap();
+        let copy = save_photo(&p, &e, false, false).unwrap();
         assert_eq!(copy, d.join(format!("a {}.jpg", text::copy_word())));
         let l = decode::load(&copy, None).unwrap();
         assert_eq!(l.full, (100, 50));
@@ -635,9 +748,17 @@ mod tests {
         assert!(meta::read(&std::fs::read(&copy).unwrap()).is_some(), "the facts come along");
         let mut turned = Edit::default();
         turned.turn_right();
-        assert_eq!(save_photo(&p, &turned, true), Some(p.clone()));
+        assert_eq!(save_photo(&p, &turned, true, false), Some(p.clone()));
         assert_eq!(decode::load(&p, None).unwrap().full, (200, 400));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        // without place and camera: the picture stays as it is
+        let clean = clean_copy(&p, 0).unwrap();
+        assert_eq!(clean, d.join(format!("a {}.jpg", text::clean_word())));
+        assert!(meta::read(&std::fs::read(&clean).unwrap()).is_none());
+        let (a, b) = (decode::load(&p, None).unwrap(), decode::load(&clean, None).unwrap());
+        assert!(a.full == b.full && a.pixels.data == b.pixels.data);
+        let covered = save_photo(&p, &e, false, true).unwrap();
+        assert!(meta::read(&std::fs::read(&covered).unwrap()).is_none());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

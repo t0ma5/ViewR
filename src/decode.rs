@@ -146,6 +146,20 @@ pub fn fitting(w: u32, h: u32, fit: Option<(u32, u32)>) -> (u32, u32) {
     (((w64 * scale).round() as u32).max(1), ((h64 * scale).round() as u32).max(1))
 }
 
+/// The small picture that phones put into a HEIC, if it is good enough for a tile of this size in pixels.
+/// Reading it takes a moment, the whole photo much longer.
+pub fn heif_thumbnail(bytes: &[u8], tile: u32) -> Option<Loaded> {
+    if !is_heif(bytes) {
+        return None;
+    }
+    let o = heifer::Options::new().with_fallback_to_coded_color(true).with_max_pixels(4_000_000);
+    let i = heifer::decode_thumbnail_srgb_rgba8(bytes, &o).ok()??;
+    if i.width.min(i.height) * 4 < tile * 3 {
+        return None;
+    }
+    from_rgba(i.width, i.height, &i.data, None, 1)
+}
+
 fn heif(bytes: &[u8], fit: Option<(u32, u32)>) -> Result<Loaded, Fail> {
     let o = heifer::Options::new().with_fallback_to_coded_color(true).with_max_pixels(400_000_000);
     let i = heifer::decode_srgb_rgba8(bytes, &o).map_err(|e| match e {

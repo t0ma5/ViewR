@@ -232,7 +232,7 @@ mod tests {
         start_thread();
         let p = sample(32, 32);
         let j = meta::turn_jpeg(&encode(&p, Kind::Jpeg, None).unwrap(), 6).unwrap();
-        let facts = meta::for_saving(&meta::read(&j).unwrap(), 32, 32).unwrap();
+        let facts = meta::for_saving(&meta::read(&j).unwrap(), 32, 32, false).unwrap();
         for kind in [Kind::Jpeg, Kind::Png] {
             let b = encode(&p, kind, Some(&facts)).unwrap();
             assert_eq!(meta::orientation(&meta::read(&b).unwrap()), 1);

@@ -229,6 +229,8 @@ pub fn choose_default(window: HWND) -> bool {
     files::start(window, "ms-settings:defaultapps?registeredAppUser=ViewR")
 }
 
+const HELPER: &str = "ViewR-remove.exe";
+
 /// Takes ViewR out of Windows. The program can't delete itself while it runs, so a copy of it does that.
 pub fn uninstall(quiet: bool) -> bool {
     let mut good = unregister().is_ok();
@@ -237,11 +239,12 @@ pub fn uninstall(quiet: bool) -> bool {
     }
     if let Some(d) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ViewR")) {
         let _ = std::fs::remove_file(d.join("settings.txt"));
+        let _ = std::fs::remove_file(d.join("picked.txt"));
         let _ = std::fs::remove_dir(d);
     }
     tell_windows();
     if is_installed_copy() {
-        let helper = std::env::temp_dir().join("ViewR-remove.exe");
+        let helper = std::env::temp_dir().join(HELPER);
         good &= std::env::current_exe().and_then(|e| std::fs::copy(e, &helper)).is_ok()
             && std::process::Command::new(&helper)
                 .arg("--clean")
@@ -262,6 +265,20 @@ pub fn uninstall(quiet: bool) -> bool {
 pub fn clean() -> bool {
     // The ViewR that asked for it ends only when its message is closed, and that can take a while.
     clean_within(3_000)
+}
+
+/// This copy has done its work. Windows deletes it a moment after it ended.
+pub fn remove_helper() {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(me) = std::env::current_exe() else { return };
+    // never anything else than the copy that `uninstall` made
+    if me.file_name().is_some_and(|n| n == HELPER) {
+        let _ = std::process::Command::new("cmd.exe")
+            .raw_arg(format!("/d /c ping -n 3 127.0.0.1 >nul & del /q \"{}\"", me.display()))
+            .creation_flags(NO_WINDOW)
+            .spawn();
+    }
 }
 
 /// `tries`: ten of them are a second.

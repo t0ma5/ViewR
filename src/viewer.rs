@@ -1,10 +1,10 @@
 //! The page with one photo: loading ahead, zoom, moving to the next, turning, animations, slideshow, details.
 
 use crate::app::{Act, App, Page, BAR, PANEL, SIDE, T_FRAME, T_SLIDE, T_WAIT, WM_LISTED};
-use crate::decode::Fail;
+use crate::decode::{self, Fail};
 use crate::gfx::{icons, pcw, wide, Gfx, Picture, Style, DARK, R};
 use crate::loader::{Done, Moving, Next, Want};
-use crate::{folder, meta, save, text};
+use crate::{folder, text};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
@@ -36,8 +36,25 @@ impl Photo {
         }
     }
 
+    /// Where to draw it so that it is at `r` after turning.
+    pub fn before_turning(&self, r: R) -> R {
+        if self.quarter % 2 == 0 {
+            return r;
+        }
+        let ((x, y), (w, h)) = (r.middle(), (r.w(), r.h()));
+        R::new(x - h / 2.0, y - w / 2.0, x + h / 2.0, y + w / 2.0)
+    }
+
+    /// Whether more can be seen at this zoom when it is decoded in its real size.
+    pub fn needs_whole(&self, zoom: f32) -> bool {
+        let Ok(i) = &self.picture else { return false };
+        // the largest picture we keep may still be smaller than the file
+        let most = decode::fitting(self.full.0, self.full.1, None).0;
+        self.full.0 as f32 * zoom > i.w as f32 * 1.02 && i.w < most
+    }
+
     /// More can be seen when it is decoded in its real size.
-    fn is_reduced(&self) -> bool {
+    pub fn is_reduced(&self) -> bool {
         self.picture.as_ref().is_ok_and(|p| p.w < self.full.0)
     }
 }
@@ -86,7 +103,7 @@ pub fn place(photo: (u32, u32), area: R, s: f32, v: &mut View) -> R {
     R::new(l, t, l + w, t + h)
 }
 
-fn time_of(p: &Path) -> Option<SystemTime> {
+pub fn time_of(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
@@ -117,11 +134,13 @@ impl App {
             self.at = 0;
             self.grid.start(Some(p));
             self.page = Page::Grid;
+            self.compare = None;
             self.new_photo();
             self.list();
             return;
         }
         self.page = Page::Viewer;
+        self.compare = None;
         // in the same folder only the place changes
         match self.files.iter().position(|f| folder::same(f, &p)) {
             Some(i) => self.at = i,
@@ -180,6 +199,9 @@ impl App {
         } else {
             self.new_photo();
         }
+        if self.page == Page::Compare {
+            self.repair_compare();
+        }
         let steps = std::mem::take(&mut self.steps);
         if steps != 0 {
             self.step(steps);
@@ -195,7 +217,8 @@ impl App {
         }
         // a photo that another program changed meanwhile is read again
         let before = self.photos.len();
-        self.photos.retain(|p| p.time == time_of(&p.path));
+        let turns = &self.turns;
+        self.photos.retain(|p| turns.contains_key(&p.path) || p.time == time_of(&p.path));
         if self.photos.len() != before {
             self.want();
             self.redraw();
@@ -230,9 +253,11 @@ impl App {
 
     /// After every change of the photo that is shown.
     pub fn new_photo(&mut self) {
+        if self.page == Page::Compare {
+            return self.repair_compare();
+        }
         self.view = View::default();
-        self.moving = None;
-        self.stop_timer(T_FRAME);
+        self.stop_moving();
         // what is large in memory goes, except for the one that is shown
         let near: Vec<PathBuf> =
             (self.at.saturating_sub(1)..=self.at + 1).filter_map(|i| self.files.get(i)).cloned().collect();
@@ -272,12 +297,12 @@ impl App {
     // ---- loading ----
 
     pub fn wanted_photos(&self) -> Vec<(PathBuf, Want)> {
-        let Some(now) = self.current() else { return Vec::new() };
+        let Some(now) = self.current().filter(|p| !self.is_busy(p)) else { return Vec::new() };
         let mut all = Vec::new();
         let fit = Want::Fit(self.fit.0, self.fit.1);
         match self.photo() {
             None => all.push((now.clone(), fit)),
-            Some(p) if p.is_reduced() && self.moving.is_none() && self.sharp_needed(p) => {
+            Some(p) if p.is_reduced() && self.moving.is_none() && p.needs_whole(self.zoom_of(p)) => {
                 all.push((now.clone(), Want::Whole));
             }
             _ => {}
@@ -285,25 +310,20 @@ impl App {
         for i in [self.at.wrapping_add(1), self.at.wrapping_sub(1)] {
             let Some(p) = self.files.get(i) else { continue };
             // files that are only online would be downloaded just for passing by
-            if !self.photos.iter().any(|x| x.path == *p) && !folder::is_only_online(p) {
+            if !self.photos.iter().any(|x| x.path == *p) && !self.is_busy(p) && !folder::is_only_online(p) {
                 all.push((p.clone(), fit));
             }
         }
         all
     }
 
-    fn sharp_needed(&self, p: &Photo) -> bool {
-        let Ok(i) = &p.picture else { return false };
-        let z = self.zoom_of(p);
-        // the largest picture we keep may still be smaller than the file
-        let most = crate::decode::fitting(p.full.0, p.full.1, None).0;
-        p.full.0 as f32 * z > i.w as f32 * 1.02 && i.w < most
-    }
-
     pub fn photo_loaded(&mut self, d: Done) {
         let (path, want) = d.job;
-        let near = (self.at.saturating_sub(1)..=self.at + 1).any(|i| self.files.get(i) == Some(&path));
-        if !near || self.page == Page::Grid {
+        let near = match self.page {
+            Page::Compare => self.compared().contains(&path),
+            _ => (self.at.saturating_sub(1)..=self.at + 1).any(|i| self.files.get(i) == Some(&path)),
+        };
+        if !near || self.page == Page::Grid || self.is_busy(&path) {
             return;
         }
         // it was changed while it was read: once more
@@ -355,12 +375,20 @@ impl App {
     // ---- animations ----
 
     fn start_moving(&mut self) {
+        if self.page == Page::Compare {
+            return;
+        }
         let Some(p) = self.photo() else { return };
         if p.moves && self.moving.is_none() {
             let path = p.path.clone();
             self.moving = Some((path.clone(), Moving::start(&path)));
             self.timer(T_FRAME, 10);
         }
+    }
+
+    pub fn stop_moving(&mut self) {
+        self.moving = None;
+        self.stop_timer(T_FRAME);
     }
 
     pub fn next_frame(&mut self) {
@@ -521,30 +549,13 @@ impl App {
         if p.moves {
             return self.say(text::not_turned());
         }
-        if is_jpeg(&path) {
-            let r = std::fs::read(&path).map_err(|_| text::not_turned()).and_then(|b| {
-                let mut o = meta::read(&b).map_or(1, |e| meta::orientation(&e));
-                for _ in 0..by {
-                    o = meta::turned_right(o);
-                }
-                let new = meta::turn_jpeg(&b, o).ok_or(text::not_turned())?;
-                save::replace(&path, &new).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::PermissionDenied => text::not_allowed(),
-                    _ => text::not_turned(),
-                })
-            });
-            if let Err(why) = r {
-                return self.say(why);
-            }
-            crate::files::changed(&path, false);
-            self.grid.thumbs.remove(&path);
-        } else {
-            self.say(text::only_turned_here());
-        }
         if let Some(p) = self.photos.iter_mut().find(|p| p.path == path) {
             p.quarter = (p.quarter + by) % 4;
-            // our own change of the file is no reason to read it again
-            p.time = time_of(&path);
+        }
+        if is_jpeg(&path) {
+            self.turn_in_background(path, by);
+        } else {
+            self.say(text::only_turned_here());
         }
         self.view = View::default();
         self.read_details();
@@ -578,16 +589,9 @@ impl App {
                     let r = place(p.upright(), area, z / self.scale, &mut v);
                     // on whole pixels, or a photo in its real size gets soft
                     let (l, t) = (g.snap(r.l), g.snap(r.t));
-                    let (w, h) = (r.w(), r.h());
-                    let r = R::new(l, t, l + w, t + h);
-                    let to = if p.quarter % 2 == 1 {
-                        let (x, y) = r.middle();
-                        R::new(x - h / 2.0, y - w / 2.0, x + h / 2.0, y + w / 2.0)
-                    } else {
-                        r
-                    };
+                    let r = R::new(l, t, l + r.w(), t + r.h());
                     g.clip(area);
-                    g.photo(picture, to, z < SQUARES, p.quarter as f32 * 90.0);
+                    g.photo(picture, p.before_turning(r), z < SQUARES, p.quarter as f32 * 90.0);
                     g.unclip();
                     if ready.is_some() {
                         self.last = Some((path.clone(), Instant::now()));
@@ -618,11 +622,17 @@ impl App {
             (icons::TRASH, Act::Delete),
             (icons::TURN, Act::TurnRight),
             (icons::EDIT, Act::Edit),
+            (icons::STAR, Act::Pick),
         ];
-        if w < 520.0 {
+        if w < 560.0 {
             all.truncate(1);
         }
         let right = self.icon_row(g, right, &all, look);
+        let picked = self.picks.has(&path);
+        if picked && all.len() > 1 {
+            // filled when it is on, as in all our apps
+            g.icon(icons::STAR, right + 23.0, BAR / 2.0, look.text, true);
+        }
         let r = R::new(0.0, 0.0, 46.0, BAR);
         self.icon_button(g, icons::GRID, r, Act::Grid, look);
         let count = if self.files.len() > 1 { text::place_of(self.at + 1, self.files.len()) } else { String::new() };

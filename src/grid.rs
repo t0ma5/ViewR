@@ -202,6 +202,7 @@ impl App {
     pub fn forget_far_thumbs(&mut self) {
         let seen: HashSet<&PathBuf> = self.visible().filter_map(|i| self.files.get(i)).collect();
         self.grid.thumbs.retain(|p, _| seen.contains(p));
+        self.trim();
     }
 
     fn open_tile(&mut self, i: usize) {
@@ -263,6 +264,14 @@ impl App {
             VK_SPACE => {
                 self.toggle(at);
                 self.redraw();
+                return true;
+            }
+            VK_P => {
+                self.act(Act::Pick);
+                return true;
+            }
+            VK_C => {
+                self.act(Act::Compare);
                 return true;
             }
             VK_G => {
@@ -341,6 +350,12 @@ impl App {
                 if on {
                     g.fill(s.inset(5.0, 5.0), 0xE6E6E6);
                 }
+            }
+            if self.picks.has(&p) {
+                let s = R::new(r.r - 32.0, r.t + 8.0, r.r - 8.0, r.t + 32.0);
+                g.fill_clear(s, 0x111111, 0.6);
+                let (x, y) = s.middle();
+                g.icon(icons::STAR, x, y, 0xE6E6E6, true);
             }
             if on || i == self.grid.cursor {
                 // on any photo one of the two can be seen

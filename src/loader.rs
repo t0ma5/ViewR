@@ -153,8 +153,13 @@ fn thumbnail(path: &Path, side: u32) -> Result<Loaded, Fail> {
     if folder::is_only_online(path) {
         return Err(Fail::NoCodec);
     }
+    let bytes = decode::read_file(path)?;
+    // `side` is half as much again as the tile
+    if let Some(l) = decode::heif_thumbnail(&bytes, side * 2 / 3) {
+        return Ok(l);
+    }
     // twice the side, as a long picture fills the tile with its short side
-    decode::load(path, Some((side * 2, side * 2)))
+    decode::decode(&bytes, folder::is_raw(path), Some((side * 2, side * 2)))
 }
 
 unsafe fn by_windows(path: &Path, side: u32) -> Option<Pixels> {

@@ -59,6 +59,12 @@ words! {
     open_with: "Open with another app", "Abrir con otra aplicación";
     settings: "Settings", "Ajustes";
     select_all: "Select all", "Seleccionar todo";
+    select_picked: "Select picked", "Seleccionar las elegidas";
+    compare: "Compare", "Comparar";
+    pick: "Pick", "Elegir";
+    copy_to: "Copy to a folder", "Copiar a una carpeta";
+    move_to: "Move to a folder", "Mover a una carpeta";
+    save_clean: "Save without place and camera", "Guardar sin lugar ni cámara";
 
     // pages without a picture
     empty: "No picture open", "Ninguna imagen abierta";
@@ -90,6 +96,8 @@ words! {
     not_turned: "It could not be turned", "No se pudo girar";
     not_started: "It could not be opened", "No se pudo abrir";
     first_picture: "This is the first picture", "Esta es la primera imagen";
+    need_two: "Two pictures are needed to compare", "Hacen falta dos imágenes para comparar";
+    not_all_done: "Not all files were copied or moved", "No se copiaron o movieron todos los archivos";
     last_picture: "This is the last picture", "Esta es la última imagen";
 
     // the editor
@@ -117,6 +125,11 @@ words! {
     saved: "Saved", "Guardada";
     not_saved: "It could not be saved. The original is unchanged", "No se pudo guardar. El original no ha cambiado";
     copy_word: "edited", "editada";
+    clean_word: "without details", "sin detalles";
+    blocks: "Hide", "Ocultar";
+    blocks_note: "Draw a box over a face, a name or a number. Click a box to remove it.", "Dibuja un cuadro sobre una cara, un nombre o un número. Haz clic en un cuadro para quitarlo.";
+    blocks_safe: "In the saved photo nothing is left below it.", "En la foto guardada no queda nada debajo.";
+    clean: "Without place and camera", "Sin lugar ni cámara";
     cant_edit: "This picture can't be edited", "Esta imagen no se puede editar";
 
     // details
@@ -219,6 +232,24 @@ pub fn deleted_some(n: usize, all: usize) -> String {
         format!("{} de {} movidas a la papelera. Las demás siguen ahí", number(n as u64), number(all as u64))
     } else {
         format!("{} of {} moved to the recycle bin. The others are still there", number(n as u64), number(all as u64))
+    }
+}
+
+pub fn copied_to(n: usize, folder: &str) -> String {
+    match (spanish(), n) {
+        (true, 1) => format!("Copiada a {folder}"),
+        (true, _) => format!("{} copiadas a {folder}", pictures(n)),
+        (false, 1) => format!("Copied to {folder}"),
+        _ => format!("{} copied to {folder}", pictures(n)),
+    }
+}
+
+pub fn moved_to(n: usize, folder: &str) -> String {
+    match (spanish(), n) {
+        (true, 1) => format!("Movida a {folder}"),
+        (true, _) => format!("{} movidas a {folder}", pictures(n)),
+        (false, 1) => format!("Moved to {folder}"),
+        _ => format!("{} moved to {folder}", pictures(n)),
     }
 }
 

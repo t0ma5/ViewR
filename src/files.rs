@@ -312,8 +312,15 @@ pub fn copy_files(window: HWND, paths: &[PathBuf]) -> bool {
 }
 
 /// As PNG for programs that know it, and as a plain bitmap for all others.
-pub fn copy_picture(window: HWND, p: &Pixels) -> bool {
-    let Ok(png) = save::encode(p, save::Kind::Png, None) else { return false };
+pub struct PictureForms {
+    png: Vec<u8>,
+    head: Vec<u8>,
+    rows: Vec<u8>,
+}
+
+/// Everything that takes time. Putting it on the clipboard is quick then.
+pub fn picture_forms(p: &Pixels) -> Option<PictureForms> {
+    let png = save::encode(p, save::Kind::Png, None).ok()?;
     let mut head = Vec::new();
     let stride = (p.w as usize * 3).next_multiple_of(4);
     for n in [40, p.w, p.h, 1 | 24 << 16, 0, (stride * p.h as usize) as u32, 0, 0, 0, 0] {
@@ -327,8 +334,12 @@ pub fn copy_picture(window: HWND, p: &Pixels) -> bool {
             t.copy_from_slice(&[c[0].saturating_add(white), c[1].saturating_add(white), c[2].saturating_add(white)]);
         }
     }
+    Some(PictureForms { png, head, rows })
+}
+
+pub fn put_picture(window: HWND, p: &PictureForms) -> bool {
     let kind = unsafe { RegisterClipboardFormatW(w!("PNG")) };
-    to_clipboard(window, &[(kind, &[&png]), (CF_DIB, &[&head, &rows])]).is_ok()
+    to_clipboard(window, &[(kind, &[&p.png]), (CF_DIB, &[&p.head, &p.rows])]).is_ok()
 }
 
 // ---- other programs ----
@@ -374,6 +385,38 @@ pub fn choose(window: HWND) -> Option<PathBuf> {
     }
 }
 
+pub fn choose_folder(window: HWND) -> Option<PathBuf> {
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        d.Show(Some(window)).ok()?;
+        path_of(&d.GetResult().ok()?)
+    }
+}
+
+/// Copies or moves files as the file manager does: it shows how far it is, asks when a name is taken, and can undo it.
+pub fn send_to(window: HWND, paths: &[PathBuf], folder: &Path, moved: bool) -> bool {
+    let r = (|| unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOperationFlags(FOF_ALLOWUNDO | FOFX_ADDUNDORECORD)?;
+        if !window.is_invalid() {
+            op.SetOwnerWindow(window)?;
+        }
+        let to: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(folder), None)?;
+        for p in paths {
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_path()), None)?;
+            if moved {
+                op.MoveItem(&item, &to, PCWSTR::null(), None)?;
+            } else {
+                op.CopyItem(&item, &to, PCWSTR::null(), None)?;
+            }
+        }
+        op.PerformOperations()?;
+        op.GetAnyOperationsAborted()
+    })();
+    r.is_ok_and(|aborted| !aborted.as_bool())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +459,25 @@ mod tests {
         assert!(restore(&gone) && asked.exists());
         std::fs::remove_file(&asked).unwrap();
         std::fs::remove_file(&b).unwrap();
+    }
+
+    #[test]
+    fn copies_and_moves() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            );
+        }
+        let (a, b) = (file("send a.jpg"), file("send b.jpg"));
+        let to = a.with_file_name("sent");
+        std::fs::create_dir_all(&to).unwrap();
+        assert!(send_to(HWND::default(), &[a.clone()], &to, false));
+        assert!(send_to(HWND::default(), &[b.clone()], &to, true));
+        assert!(a.exists() && !b.exists());
+        assert!(to.join("send a.jpg").exists() && to.join("send b.jpg").exists());
+        std::fs::remove_dir_all(&to).unwrap();
+        std::fs::remove_file(&a).unwrap();
     }
 
     #[test]

@@ -97,6 +97,7 @@ pub struct Gfx {
     dc: ID2D1DeviceContext,
     factory: ID2D1Factory1,
     swap: IDXGISwapChain1,
+    chip: IDXGIDevice3,
     brush: ID2D1SolidColorBrush,
     write: IDWriteFactory5,
     formats: Vec<IDWriteTextFormat>,
@@ -219,6 +220,7 @@ impl Gfx {
                 dc,
                 factory,
                 swap,
+                chip: dxgi.cast()?,
                 brush,
                 write,
                 formats,
@@ -263,6 +265,16 @@ impl Gfx {
             self.size.set(size);
             self.scale.set(scale);
             self.target()
+        }
+    }
+
+    /// Gives back memory that the driver keeps for later. After a page with many pictures was closed.
+    pub fn trim(&self) {
+        unsafe {
+            if let Ok(d) = self.dc.GetDevice() {
+                d.ClearResources(0);
+            }
+            self.chip.Trim();
         }
     }
 
@@ -645,9 +657,10 @@ pub mod icons {
     pub const UNDO: &str = "M5 9.5h9a5 5 0 0 1 0 10H8M8.5 6L5 9.5L8.5 13";
     pub const REDO: &str = "M19 9.5h-9a5 5 0 0 0 0 10H16M15.5 6L19 9.5L15.5 13";
     pub const MIRROR: &str = "M12 4v16M9 7.5v9h-5.5zM15 7.5v9h5.5z";
+    pub const STAR: &str = "M12 3.8l2.5 5.2l5.7 .8l-4.1 4l1 5.7L12 16.8l-5.1 2.7l1 -5.7l-4.1 -4l5.7 -.8z";
     #[cfg(test)]
-    pub const ALL: [&str; 15] =
-        [BACK, CLOSE, MINIMIZE, MAXIMIZE, RESTORE, MORE, LEFT, RIGHT, GRID, EDIT, TURN, TRASH, UNDO, REDO, MIRROR];
+    pub const ALL: [&str; 16] =
+        [BACK, CLOSE, MINIMIZE, MAXIMIZE, RESTORE, MORE, LEFT, RIGHT, GRID, EDIT, TURN, TRASH, UNDO, REDO, MIRROR, STAR];
 }
 
 /// Zero-ended text for a call of Windows.

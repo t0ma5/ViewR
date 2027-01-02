@@ -5,7 +5,7 @@ use crate::decode::{turn, Pixels};
 use crate::save::unmultiplied;
 
 /// Everything is relative to the size of the photo, so it fits the small preview and the whole photo.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Edit {
     /// Like the orientation of EXIF: turned and mirrored.
     pub turned: u16,
@@ -17,7 +17,12 @@ pub struct Edit {
     pub colors: Colors,
     /// Percent of the cropped size.
     pub size: u32,
+    /// Painted black in the photo itself, before everything else. So they stay on what they cover, however it is turned.
+    pub blocks: Vec<Block>,
 }
+
+/// Four corners, as shares of the photo before it is turned.
+pub type Block = [[f32; 2]; 4];
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Colors {
@@ -31,7 +36,7 @@ pub const MOST_ANGLE: f32 = 15.0;
 
 impl Default for Edit {
     fn default() -> Self {
-        Edit { turned: 1, angle: 0.0, crop: [0.0, 0.0, 1.0, 1.0], colors: Colors::default(), size: 100 }
+        Edit { turned: 1, angle: 0.0, crop: [0.0, 0.0, 1.0, 1.0], colors: Colors::default(), size: 100, blocks: Vec::new() }
     }
 }
 
@@ -61,6 +66,28 @@ impl Edit {
         self.angle = -self.angle;
         let [l, t, r, b] = self.crop;
         self.crop = [1.0 - r, t, 1.0 - l, b];
+    }
+
+    /// Where a point of the turned and straightened photo comes from, both as shares. `w`, `h`: the photo before turning.
+    pub fn source_of(&self, x: f32, y: f32, w: u32, h: u32) -> [f32; 2] {
+        let (fw, fh) = self.frame(w, h);
+        let (fw, fh) = (fw as f32, fh as f32);
+        // the same way as in `tilt`
+        let (sin, cos) = (-self.angle.to_radians()).sin_cos();
+        let size = 1.0 / grow(fw, fh, self.angle);
+        let (px, py) = ((x - 0.5) * fw, (y - 0.5) * fh);
+        let a = (px * cos - py * sin) * size / fw + 0.5;
+        let b = (px * sin + py * cos) * size / fh + 0.5;
+        match self.turned {
+            2 => [1.0 - a, b],
+            3 => [1.0 - a, 1.0 - b],
+            4 => [a, 1.0 - b],
+            5 => [b, a],
+            6 => [b, 1.0 - a],
+            7 => [1.0 - b, 1.0 - a],
+            8 => [1.0 - b, a],
+            _ => [a, b],
+        }
     }
 
     /// The size of the photo after turning by quarters.
@@ -219,8 +246,53 @@ fn tilt(p: &Pixels, angle: f32, [l, t, r, b]: [u32; 4]) -> Pixels {
     Pixels { w, h, data }
 }
 
+/// How far a point is inside the block, in pixels. Less than 0: outside.
+fn depth(block: &Block, x: f32, y: f32, w: f32, h: f32) -> f32 {
+    let corner = |i: usize| (block[i % 4][0] * w, block[i % 4][1] * h);
+    // which way round the corners go: mirrored photos turn it around
+    let area: f32 = (0..4).map(|i| (corner(i), corner(i + 1))).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum();
+    let way = if area < 0.0 { -1.0 } else { 1.0 };
+    (0..4)
+        .map(|i| {
+            let (a, b) = (corner(i), corner(i + 1));
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            way * (dx * (y - a.1) - dy * (x - a.0)) / dx.hypot(dy).max(1e-6)
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// Whether a point is in a block, both as shares of the photo before it is turned.
+pub fn is_in(block: &Block, at: [f32; 2], w: u32, h: u32) -> bool {
+    let (w, h) = (w as f32, h as f32);
+    depth(block, at[0] * w, at[1] * h, w, h) >= 0.0
+}
+
+/// Paints the blocks. Nothing of what was there stays, also not at the edges.
+fn cover(p: &mut Pixels, blocks: &[Block]) {
+    let (w, h) = (p.w as f32, p.h as f32);
+    for b in blocks {
+        let range = |i: usize, size: f32| {
+            let all = b.iter().map(|c| c[i] * size);
+            let low = all.clone().fold(f32::MAX, f32::min) - 2.0;
+            let high = all.fold(f32::MIN, f32::max) + 2.0;
+            (low.clamp(0.0, size) as usize, high.clamp(0.0, size) as usize)
+        };
+        let ((l, r), (t, bottom)) = (range(0, w), range(1, h));
+        for y in t..bottom {
+            let row = &mut p.data[y * p.w as usize * 4..][l * 4..r * 4];
+            for (i, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                // one pixel more on all sides, as edges get mixed when the photo is made smaller
+                if depth(b, (l + i) as f32 + 0.5, y as f32 + 0.5, w, h) >= -1.0 {
+                    *px = [0, 0, 0, 255];
+                }
+            }
+        }
+    }
+}
+
 /// The finished photo. Only its size is still the one of the crop: making it smaller is left to Windows.
-pub fn apply(p: Pixels, e: &Edit) -> Pixels {
+pub fn apply(mut p: Pixels, e: &Edit) -> Pixels {
+    cover(&mut p, &e.blocks);
     let p = turn(p, e.turned);
     let c = e.crop_in(p.w, p.h);
     let mut p = if e.angle.abs() > 0.01 {
@@ -352,6 +424,47 @@ mod tests {
             for (x, y) in [(45.0f32, 30.0f32), (45.0, -30.0), (-45.0, 30.0)] {
                 let (a, b) = ((x * c + y * s) / g, (-x * s + y * c) / g);
                 assert!(a.abs() <= 45.01 && b.abs() <= 30.01, "{angle}: {a} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn blocks_stay_on_what_they_cover() {
+        // a white photo with a red spot that must never be seen again
+        let (w, h) = (120u32, 80u32);
+        let mut p = Pixels { w, h, data: vec![255; (w * h * 4) as usize] };
+        for y in 50..60 {
+            for x in 20..35 {
+                p.data[((y * w + x) * 4) as usize..][..4].copy_from_slice(&[0, 0, 255, 255]);
+            }
+        }
+        let red = |p: &Pixels| p.data.as_chunks::<4>().0.iter().any(|c| c[2] > c[0].saturating_add(8));
+        for turned in 1..=8 {
+            for angle in [0.0, 9.0, -14.0] {
+                let mut e = Edit { turned, angle, ..Edit::default() };
+                // where the spot is seen now: find it as someone who draws around it would
+                let seen = apply(p.clone(), &e);
+                assert!(red(&seen), "{turned} {angle}");
+                let (mut l, mut t, mut r, mut b) = (seen.w, seen.h, 0, 0);
+                for y in 0..seen.h {
+                    for x in 0..seen.w {
+                        let c = at(&seen, x, y);
+                        if c[2] > c[0].saturating_add(8) {
+                            (l, t, r, b) = (l.min(x), t.min(y), r.max(x + 1), b.max(y + 1));
+                        }
+                    }
+                }
+                let (fw, fh) = (seen.w as f32, seen.h as f32);
+                let (l, t, r, b) = (l as f32 / fw, t as f32 / fh, r as f32 / fw, b as f32 / fh);
+                let block = [(l, t), (r, t), (r, b), (l, b)].map(|(x, y)| e.source_of(x, y, w, h));
+                assert!(is_in(&block, e.source_of((l + r) / 2.0, (t + b) / 2.0, w, h), w, h));
+                e.blocks.push(block);
+                assert!(!red(&apply(p.clone(), &e)), "{turned} {angle}");
+                // turned afterwards it is still covered, and not everything is black
+                e.turn_right();
+                e.angle = -3.0;
+                let q = apply(p.clone(), &e);
+                assert!(!red(&q) && q.data.iter().filter(|v| **v == 255).count() > q.data.len() / 2);
             }
         }
     }

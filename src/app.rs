@@ -3,17 +3,21 @@
 //! Nothing here opens a dialog or changes the window itself. Windows would call us again in the middle of it, so such
 //! things are put into `later` and done by `main` when the app is at rest.
 
+use crate::background::Finished;
+use crate::compare::Compare;
 use crate::editor::{Editor, Slider, Tab};
-use crate::files::Recycled;
+use crate::files::{PictureForms, Recycled};
 use crate::gfx::{icons, Gfx, Look, Style, DARK, LIGHT, R};
 use crate::grid::Grid;
 use crate::loader::{Loader, Moving, Want};
+use crate::picks::{self, Picks};
 use crate::settings::Settings;
 use crate::viewer::{Photo, View};
-use crate::{files, folder, meta, setup, text};
+use crate::{files, folder, setup, text};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
@@ -28,6 +32,7 @@ const BUTTON: f32 = 46.0;
 pub const WM_DONE: u32 = WM_APP + 1;
 pub const WM_LISTED: u32 = WM_APP + 2;
 pub const WM_SAVED: u32 = WM_APP + 3;
+pub const WM_FINISHED: u32 = WM_APP + 4;
 
 pub const T_BAR: usize = 1;
 pub const T_FRAME: usize = 2;
@@ -46,6 +51,7 @@ pub enum Page {
     Grid,
     Editor,
     Settings,
+    Compare,
 }
 
 /// What can be pressed.
@@ -80,6 +86,12 @@ pub enum Act {
     Settings,
     SelectAll,
     SelectNone,
+    SelectPicked,
+    Pick,
+    Compare,
+    CopyTo,
+    MoveTo,
+    SaveClean,
     Undo,
     Cancel,
     Yes,
@@ -107,6 +119,8 @@ pub enum Act {
     SaveCopy,
     Replace,
     CropFrame,
+    BlockArea,
+    Clean,
     // answers
     DoRemove,
     DoReplace,
@@ -127,7 +141,8 @@ pub enum Later {
     Install,
     DefaultApp,
     Remove,
-    CopyPicture(PathBuf, u8),
+    PutPicture(PictureForms),
+    SendTo(Vec<PathBuf>, bool),
     CopyFiles(Vec<PathBuf>),
     CopyText(String),
     Minimize,
@@ -172,6 +187,8 @@ pub enum Drag {
     Slide(Slider),
     Crop { from: [f32; 4], sides: crate::edit::Sides, x: f32, y: f32 },
     Scroll { grab: f32 },
+    Compare { x: f32, y: f32 },
+    Block { from: (f32, f32), to: (f32, f32) },
     Field,
 }
 
@@ -230,11 +247,22 @@ pub struct App {
     pub close_after: bool,
     pub grid: Grid,
     pub editor: Option<Editor>,
+    /// The photo that the editor is loading.
+    pub opening: Option<PathBuf>,
+    pub compare: Option<Compare>,
+    pub picks: Picks,
+    /// Photos whose file is being turned: by how much now, and how much more after that.
+    pub turns: HashMap<PathBuf, (u8, u8)>,
+    /// How many jobs in the background write files now.
+    pub writing: u32,
+    pub finish: Sender<Finished>,
+    pub results: Receiver<Finished>,
 }
 
 impl App {
     pub fn new(loader: Loader, settings: Settings, fit: (u32, u32)) -> App {
         let now = Instant::now();
+        let (finish, results) = channel();
         App {
             window: HWND::default(),
             gfx: None,
@@ -280,6 +308,13 @@ impl App {
             close_after: false,
             grid: Grid::default(),
             editor: None,
+            opening: None,
+            compare: None,
+            picks: Picks::load(picks::file()),
+            turns: HashMap::new(),
+            writing: 0,
+            finish,
+            results,
         }
     }
 
@@ -333,6 +368,7 @@ impl App {
             Page::Grid => self.paint_grid(&g),
             Page::Editor => self.paint_editor(&g),
             Page::Settings => self.paint_settings(&g),
+            Page::Compare => self.paint_compare(&g),
         }
         self.paint_message(&g, look);
         if self.tip && self.menu.is_none() && self.question.is_none() {
@@ -471,8 +507,9 @@ impl App {
 
     fn paint_menu(&mut self, g: &Gfx, look: Look) {
         let Some(m) = &self.menu else { return };
-        const ROW: f32 = 36.0;
         let (w, h) = self.size;
+        // closer together when there is no room
+        let row = ((h - 32.0) / m.items.len().max(1) as f32).floor().clamp(22.0, 36.0);
         let rows: Vec<(Act, String, &str)> = m
             .items
             .iter()
@@ -484,7 +521,7 @@ impl App {
         let words = rows.iter().map(|r| g.width(&r.1, Style::Menu)).fold(0.0, f32::max);
         let keys = rows.iter().map(|r| g.width(r.2, Style::Note)).fold(0.0, f32::max);
         let mw = words + keys + 2.0 * SIDE + if keys > 0.0 { 32.0 } else { 0.0 };
-        let mh = rows.len() as f32 * ROW + 16.0;
+        let mh = rows.len() as f32 * row + 16.0;
         let (l, t) = (m.x.min(w - mw - 8.0).max(8.0), m.y.min(h - mh - 8.0).max(8.0));
         let b = R::new(l, t, l + mw, t + mh);
         let chosen = m.chosen;
@@ -494,7 +531,7 @@ impl App {
         self.hits.push((R::new(0.0, 0.0, w, h), Act::Cancel));
         self.hits.push((b, Act::Nothing));
         for (i, (act, word, key)) in rows.iter().enumerate() {
-            let r = R::new(l + 1.0, t + 8.0 + i as f32 * ROW, b.r - 1.0, t + 8.0 + (i + 1) as f32 * ROW);
+            let r = R::new(l + 1.0, t + 8.0 + i as f32 * row, b.r - 1.0, t + 8.0 + (i + 1) as f32 * row);
             if chosen == Some(i) || chosen.is_none() && self.hot == Some(*act) {
                 g.fill(r, look.second);
             }
@@ -692,6 +729,11 @@ impl App {
             Drag::Crop { from, sides, x: ox, y: oy } => self.crop_to(from, sides, x - ox, y - oy),
             Drag::Scroll { grab } => self.scroll_to(y - grab),
             Drag::Field => self.field_at(x, false),
+            Drag::Compare { x: ox, y: oy } => {
+                self.compare_pan(x - ox, y - oy);
+                self.drag = Drag::Compare { x, y };
+            }
+            Drag::Block { from, .. } => self.drag = Drag::Block { from, to: (x, y) },
         }
         self.redraw();
     }
@@ -711,6 +753,8 @@ impl App {
             Some(Act::Slide(s)) => self.grab_slider(s, x, twice),
             Some(Act::CropFrame) => self.grab_crop(x, y),
             Some(Act::Scroll) => self.grab_scroll(y),
+            Some(Act::BlockArea) => self.drag = Drag::Block { from: (x, y), to: (x, y) },
+            None if self.page == Page::Compare => self.press_compare(x, y, twice),
             Some(Act::Tile(i)) => self.press_tile(i, ctrl, shift),
             Some(a) => self.act(a),
             None if self.page == Page::Viewer && self.current().is_some() => {
@@ -726,7 +770,9 @@ impl App {
 
     pub fn released(&mut self) {
         if self.drag != Drag::None {
-            self.drag = Drag::None;
+            if let Drag::Block { from, to } = std::mem::replace(&mut self.drag, Drag::None) {
+                self.end_block(from, to);
+            }
             if let Some(e) = &mut self.editor {
                 e.settle();
             }
@@ -759,6 +805,9 @@ impl App {
         match self.page {
             Page::Viewer if some => {
                 add(&[Act::Open, Act::CopyPicture, Act::CopyFile, Act::CopyPath, Act::Rename, Act::Show, Act::OpenWith]);
+                add(&[Act::CopyTo, Act::MoveTo, Act::SaveClean]);
+                items.push((Act::Pick, self.current().is_some_and(|p| self.picks.has(p))));
+                items.push((Act::Compare, false));
                 items.push((Act::Details, self.details.is_some()));
                 items.push((Act::Slideshow, self.slideshow));
                 items.push((Act::FullScreen, self.full_screen));
@@ -768,10 +817,15 @@ impl App {
             Page::Grid => {
                 add(&[Act::Open]);
                 if some {
-                    add(&[Act::SelectAll, Act::CopyFile, Act::Show, Act::Delete]);
+                    add(&[Act::SelectAll]);
+                    if self.files.iter().any(|p| self.picks.has(p)) {
+                        add(&[Act::SelectPicked]);
+                    }
+                    add(&[Act::Pick, Act::Compare, Act::CopyFile, Act::CopyTo, Act::MoveTo, Act::Show, Act::Delete]);
                 }
                 add(&[Act::Settings]);
             }
+            Page::Compare => add(&[Act::Pick, Act::CopyTo, Act::MoveTo, Act::Rename, Act::Show, Act::Delete]),
             _ => return,
         }
         self.focus = None;
@@ -786,6 +840,7 @@ impl App {
         let Some((x, y)) = self.mouse else { return };
         match self.page {
             Page::Viewer => self.zoom_at(1.2f32.powf(delta), x, y),
+            Page::Compare => self.compare_zoom(1.2f32.powf(delta), x, y),
             Page::Grid if ctrl => {
                 let n = self.wheel_steps(delta);
                 if n != 0 {
@@ -817,7 +872,7 @@ impl App {
     fn stops(&self) -> Vec<Act> {
         let mut all: Vec<Act> = Vec::new();
         for (_, a) in &self.hits {
-            let skip = matches!(a, Act::Nothing | Act::Tile(_) | Act::Scroll | Act::CropFrame);
+            let skip = matches!(a, Act::Nothing | Act::Tile(_) | Act::Scroll | Act::CropFrame | Act::BlockArea);
             if !skip && !all.contains(a) {
                 all.push(*a);
             }
@@ -983,6 +1038,8 @@ impl App {
                     VK_RETURN => Act::FullScreen,
                     VK_SPACE => Act::Slideshow,
                     VK_G => Act::Grid,
+                    VK_P => Act::Pick,
+                    VK_C => Act::Compare,
                     VK_E => Act::Edit,
                     VK_R if shift => Act::TurnLeft,
                     VK_R => Act::TurnRight,
@@ -997,6 +1054,28 @@ impl App {
                 true
             }
             Page::Grid => self.key_in_grid(vk, ctrl, shift),
+            Page::Compare => {
+                let (x, y) = (self.size.0 * 0.75, self.size.1 * 0.5);
+                match vk {
+                    VK_Z if ctrl => self.act(Act::Undo),
+                    VK_C if ctrl && shift => self.act(Act::CopyPath),
+                    _ if ctrl => return false,
+                    VK_LEFT | VK_PRIOR => self.compare_step(-1),
+                    VK_RIGHT | VK_NEXT => self.compare_step(1),
+                    VK_SPACE => self.compare_switch(None),
+                    VK_0 | VK_NUMPAD0 => self.compare_size(false),
+                    VK_1 | VK_NUMPAD1 => self.compare_size(true),
+                    VK_OEM_PLUS | VK_ADD => self.compare_zoom(1.2, x, y),
+                    VK_OEM_MINUS | VK_SUBTRACT => self.compare_zoom(1.0 / 1.2, x, y),
+                    VK_P => self.act(Act::Pick),
+                    VK_C => self.act(Act::Back),
+                    VK_F2 => self.act(Act::Rename),
+                    VK_DELETE => self.act(Act::Delete),
+                    VK_APPS => self.act(Act::More),
+                    _ => return false,
+                }
+                true
+            }
             Page::Editor => {
                 let act = match vk {
                     VK_Z if ctrl && shift => Act::EditRedo,
@@ -1038,7 +1117,10 @@ impl App {
     }
 
     /// The files an action is for.
-    fn chosen(&self) -> Vec<PathBuf> {
+    pub fn chosen(&self) -> Vec<PathBuf> {
+        if let (Page::Compare, Some(c)) = (self.page, &self.compare) {
+            return vec![c.paths[c.active].clone()];
+        }
         if self.page == Page::Grid {
             if !self.grid.selected.is_empty() {
                 return self.files.iter().filter(|p| self.grid.selected.contains(*p)).cloned().collect();
@@ -1054,8 +1136,14 @@ impl App {
             self.redraw();
         }
         let path = self.chosen().first().cloned();
+        let changes = matches!(a, Act::Edit | Act::Rename | Act::Delete | Act::CopyFile | Act::CopyTo | Act::MoveTo)
+            || matches!(a, Act::CopyPicture | Act::SaveClean);
+        if changes && self.chosen().iter().any(|p| self.is_busy(p)) {
+            // it is being written right now
+            return self.say(text::saving());
+        }
         match a {
-            Act::Nothing | Act::Tile(_) | Act::Scroll | Act::CropFrame | Act::Slide(_) => {}
+            Act::Nothing | Act::Tile(_) | Act::Scroll | Act::CropFrame | Act::BlockArea | Act::Slide(_) => {}
             Act::Cancel => {
                 if !from_menu {
                     self.question = None;
@@ -1144,7 +1232,7 @@ impl App {
             Act::CopyPicture => {
                 if let Some(p) = path {
                     let quarter = self.photo().map_or(0, |p| p.quarter);
-                    self.later.push(Later::CopyPicture(p, quarter));
+                    self.copy_picture_in_background(p, quarter);
                 }
             }
             Act::CopyFile => {
@@ -1162,6 +1250,29 @@ impl App {
             Act::OpenWith => self.later.extend(path.map(Later::OpenWith)),
             Act::SelectAll => self.grid.selected = self.files.iter().cloned().collect(),
             Act::SelectNone => self.grid.selected.clear(),
+            Act::SelectPicked => {
+                let all = self.files.iter().filter(|p| self.picks.has(p)).cloned().collect();
+                self.grid.selected = all;
+            }
+            Act::Pick => {
+                let all = self.chosen();
+                // some of them: then all. All of them: then none
+                let on = !all.iter().all(|p| self.picks.has(p));
+                self.picks.set(&all, on);
+            }
+            Act::Compare => self.start_compare(),
+            Act::CopyTo | Act::MoveTo => {
+                let all = self.chosen();
+                if !all.is_empty() {
+                    self.later.push(Later::SendTo(all, a == Act::MoveTo));
+                }
+            }
+            Act::SaveClean => {
+                if let Some(p) = path {
+                    let quarter = self.photo().map_or(0, |p| p.quarter);
+                    self.clean_in_background(p, quarter);
+                }
+            }
 
             // settings
             Act::Light => self.change(|s| s.light = !s.light),
@@ -1187,6 +1298,7 @@ impl App {
             Act::Tab(t) => self.edit_tab(t),
             Act::Shape(i) => self.edit_shape(i),
             Act::Mirror => self.edit_mirror(),
+            Act::Clean => self.edit_clean(),
             Act::EditUndo => self.edit_undo(),
             Act::EditRedo => self.edit_redo(),
             Act::SaveCopy => self.save(false),
@@ -1235,6 +1347,7 @@ impl App {
                 self.page = Page::Viewer;
                 self.want();
             }
+            Page::Compare => self.end_compare(),
             Page::Viewer => {}
         }
         self.wake();
@@ -1242,6 +1355,12 @@ impl App {
 
     /// Whether the window may close now. If not, a question was asked or something has to finish first.
     pub fn may_close(&mut self) -> bool {
+        if self.writing > 0 {
+            // the end of the program would cut it off in the middle
+            self.close_after = true;
+            self.say(text::saving());
+            return false;
+        }
         let Some(e) = &self.editor else { return true };
         if e.saving() {
             self.close_after = true;
@@ -1304,6 +1423,13 @@ impl App {
                 p.path = new.clone();
             }
         }
+        if self.picks.has(old) {
+            self.picks.set(std::slice::from_ref(old), false);
+            self.picks.set(std::slice::from_ref(&new), true);
+        }
+        if let Some(c) = &mut self.compare {
+            c.paths.iter_mut().filter(|p| *p == old).for_each(|p| *p = new.clone());
+        }
         if let Some((p, _)) = &mut self.moving {
             if p == old {
                 *p = new.clone();
@@ -1321,16 +1447,8 @@ impl App {
     }
 
     pub fn recycled(&mut self, asked: usize, gone: Vec<Recycled>, why: Option<&'static str>) {
-        let left: std::collections::HashSet<PathBuf> = gone.iter().map(|g| g.from.clone()).collect();
-        if !left.is_empty() {
-            let before = self.files[..self.at.min(self.files.len())].iter().filter(|f| left.contains(*f)).count();
-            self.files.retain(|f| !left.contains(f));
-            self.photos.retain(|p| !left.contains(&p.path));
-            self.grid.selected.retain(|p| !left.contains(p));
-            self.at = (self.at - before).min(self.files.len().saturating_sub(1));
-            self.grid.cursor = self.grid.cursor.min(self.files.len().saturating_sub(1));
-            self.new_photo();
-        }
+        let left: Vec<PathBuf> = gone.iter().map(|g| g.from.clone()).collect();
+        self.forget_files(&left);
         match why {
             None => self.say_with_undo(text::deleted_many(gone.len()), Undo::Restore(gone)),
             Some(_) if !gone.is_empty() => {
@@ -1340,12 +1458,26 @@ impl App {
         }
     }
 
+    /// Files that are not in the folder any more.
+    pub fn forget_files(&mut self, left: &[PathBuf]) {
+        let left: std::collections::HashSet<&PathBuf> = left.iter().collect();
+        if !left.is_empty() {
+            let before = self.files[..self.at.min(self.files.len())].iter().filter(|f| left.contains(*f)).count();
+            self.files.retain(|f| !left.contains(f));
+            self.photos.retain(|p| !left.contains(&p.path));
+            self.grid.selected.retain(|p| !left.contains(p));
+            self.at = (self.at - before).min(self.files.len().saturating_sub(1));
+            self.grid.cursor = self.grid.cursor.min(self.files.len().saturating_sub(1));
+            self.new_photo();
+        }
+    }
+
     pub fn restored(&mut self, all: Vec<Recycled>, good: bool) {
         if !good {
             self.say(text::not_restored());
         }
         let Some(first) = all.into_iter().map(|r| r.from).find(|p| p.exists()) else { return };
-        if self.page == Page::Grid {
+        if matches!(self.page, Page::Grid | Page::Compare) {
             return self.list();
         }
         // back to the photo that came back
@@ -1363,7 +1495,16 @@ impl App {
             return;
         }
         let size = self.photo().and_then(|p| p.picture.is_ok().then_some(p.upright()));
-        self.details = self.current().map(|p| meta::details(p, size));
+        if let Some(p) = self.current() {
+            self.details_in_background(p.clone(), size);
+        }
+    }
+
+    /// Gives memory back that is only kept for speed.
+    pub fn trim(&self) {
+        if let Some(g) = &self.gfx {
+            g.trim();
+        }
     }
 
     /// Asks the loader for what this page needs, the most urgent first.
@@ -1371,6 +1512,7 @@ impl App {
         let jobs: Vec<(PathBuf, Want)> = match self.page {
             Page::Viewer => self.wanted_photos(),
             Page::Grid => self.wanted_thumbs(),
+            Page::Compare => self.wanted_compared(),
             _ => Vec::new(),
         };
         self.loader.want(jobs);
@@ -1434,6 +1576,12 @@ pub fn words(a: Act) -> (&'static str, &'static str) {
         Act::Settings => (text::settings(), ""),
         Act::SelectAll => (text::select_all(), "Ctrl+A"),
         Act::SelectNone => (text::cancel(), "Esc"),
+        Act::SelectPicked => (text::select_picked(), ""),
+        Act::Pick => (text::pick(), "P"),
+        Act::Compare => (text::compare(), "C"),
+        Act::CopyTo => (text::copy_to(), ""),
+        Act::MoveTo => (text::move_to(), ""),
+        Act::SaveClean => (text::save_clean(), ""),
         Act::Mirror => (text::mirror(), ""),
         Act::EditUndo => (text::undo(), "Ctrl+Z"),
         Act::EditRedo => (text::redo(), "Ctrl+Y"),

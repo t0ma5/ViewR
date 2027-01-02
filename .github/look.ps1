@@ -105,6 +105,19 @@ function Send-Key([int[]] $keys, [int] $wait = 250) {
     Assert-Alive "key $($keys -join ' ')"
 }
 
+# In units of a 100 % screen, as on GitHub
+function Send-Drag([int] $x, [int] $y, [int] $tox, [int] $toy) {
+    $at = { param($a, $b) [IntPtr]($b * 65536 + $a) }
+    [Win]::PostMessageW($script:window, 0x200, [IntPtr]::Zero, (& $at $x $y)) | Out-Null
+    [Win]::PostMessageW($script:window, 0x201, [IntPtr]1, (& $at $x $y)) | Out-Null
+    Start-Sleep -Milliseconds 100
+    [Win]::PostMessageW($script:window, 0x200, [IntPtr]1, (& $at $tox $toy)) | Out-Null
+    Start-Sleep -Milliseconds 100
+    [Win]::PostMessageW($script:window, 0x202, [IntPtr]::Zero, (& $at $tox $toy)) | Out-Null
+    Start-Sleep -Milliseconds 300
+    Assert-Alive "mouse $x $y"
+}
+
 function Save-Look([string] $name) {
     Start-Sleep -Milliseconds 600
     Assert-Alive $name
@@ -161,9 +174,30 @@ foreach ($language in "en", "es") {
     Save-Look "$language-grid"
     Send-Key $Right, $Right, $Down, 0x20, $Right, 0x20
     Save-Look "$language-selected"
+    Send-Key 0x50
+    Send-Key 0x43 1500
+    Save-Look "$language-compare"
+    Send-Key 0x31, 0x20, $Right 800
+    Save-Look "$language-compare-real-size"
+    Send-Key $Escape
+    Save-Look "$language-picked"
     Send-Key $Escape, $Escape
     Stop-App
 }
+
+"Blocks"
+Start-App $first "keep_bar = on" "en"
+Send-Key 0x45 1200
+Send-Drag 915 72 915 72
+Send-Drag 200 250 330 330
+Send-Drag 400 400 500 430
+Save-Look "blocks"
+Send-Key 0x52
+Save-Look "blocks-turned"
+Send-Key $Escape, $Enter
+Stop-App
+$picked = Get-Content "$work/app/ViewR-picked.txt"
+if (@($picked).Count -lt 1) { throw "Nothing was picked" }
 
 Start-App $first "light = on" "en"
 Send-Key 0x47

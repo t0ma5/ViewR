@@ -122,10 +122,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # For now only the ARM64 one is published. The x64 one is built and tested, too.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ViewR-arm64
+          pattern: ViewR-*
+          merge-multiple: true
           path: dist
 
       - name: Check the version
@@ -138,7 +138,7 @@ jobs:
       - name: Write checksums
         run: |
           Copy-Item assets/OFL.txt, LICENSE, THIRD-PARTY.md dist
-          $lines = foreach ($file in "ViewR-arm64.exe", "LICENSE", "OFL.txt", "THIRD-PARTY.md") {
+          $lines = foreach ($file in "ViewR-arm64.exe", "ViewR-x64.exe", "LICENSE", "OFL.txt", "THIRD-PARTY.md") {
             $hash = (Get-FileHash "dist/$file" -Algorithm SHA256).Hash.ToLower()
             "$hash  $file`n"
           }
@@ -150,6 +150,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $more = @(if ($env:GITHUB_REF_NAME.Contains("-")) { "--prerelease" })
-          gh release create $env:GITHUB_REF_NAME dist/ViewR-arm64.exe dist/LICENSE dist/OFL.txt dist/THIRD-PARTY.md dist/SHA256SUMS.txt `
+          gh release create $env:GITHUB_REF_NAME dist/ViewR-arm64.exe dist/ViewR-x64.exe dist/LICENSE dist/OFL.txt dist/THIRD-PARTY.md dist/SHA256SUMS.txt `
             --repo $env:GITHUB_REPOSITORY --verify-tag --title "ViewR $env:GITHUB_REF_NAME" `
             --notes-file "docs/releases/$env:GITHUB_REF_NAME.md" @more
