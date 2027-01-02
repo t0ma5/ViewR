@@ -27,7 +27,7 @@ One JPEG photo with 12 megapixels, opened on one PC (Snapdragon X, 16 GB, Window
 
 | | Photo on screen | Memory | Size on disk |
 |---|---|---|---|
-| **ViewR** | **146 ms** | **115 MB** | **4.9 MB** |
+| **ViewR** | **146 ms** | **115 MB** | **5.0 MB** |
 | [ViewRS](https://github.com/pandaJS404/ViewRS), built for ARM64 | 162 ms | 373 MB | 18.4 MB |
 | [ImageGlass](https://github.com/d2phap/ImageGlass) 10.1, ARM64 | 293 ms | 191 MB | 109 MB |
 
@@ -38,7 +38,7 @@ The time is from starting the program until the photo can be seen, the median of
 1. Get the file for your PC from the [releases](https://github.com/t0ma5/ViewR/releases): `ViewR-x64.exe` for most PCs, `ViewR-arm64.exe` for PCs with a Snapdragon or another ARM processor. In Windows, *Settings > System > About* says which one you have.
 2. Start it. That's all. The program is not signed, so Windows may warn before it starts.
 
-**This is a test version.** It is made for Windows 11 on ARM64. The x64 version is only tested by GitHub, not by a person. Keep copies of photos you can't replace.
+ViewR is young and made for Windows 11 on ARM64. The x64 version is only tested by GitHub, not by a person. Keep copies of photos you can't replace.
 
 ### Make it your picture viewer
 

@@ -3,7 +3,7 @@
 A small, fast, dark image viewer for Windows 11 on ARM64. Opens a photo, moves through its folder, edits lightly.
 Images only, no videos. It can be set as the default app for pictures.
 
-Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next idea: printing. Tested since then: HEIC photos from an iPhone, and a folder with 20,000 photos. The features for the second test version are built, audited and tested, but not released.
+Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. First release: v0.1.0, for ARM64 and x64. Next idea: printing. Tested since then: HEIC photos from an iPhone, and a folder with 20,000 photos.
 
 ## Decided by the owner
 
@@ -145,7 +145,7 @@ A step is done when its check is passed.
 3. **Setup and default app.** *Check: installed, set as default, updated and removed cleanly.* **From here it can replace ImageGlass.**
 4. **Folder grid.** *Check: smooth in a folder with 20,000 photos.*
 5. **Editor.** *Check: saved photos keep date, camera and color profile, and the original is never damaged when saving fails.*
-6. **Release.** README with pictures, tests and builds on GitHub. ARM64 first, x64 from the second test version on.
+6. **Release.** README with pictures, tests and builds on GitHub. ARM64 first, x64 from v0.1.0 on.
 
 The editor comes after the setup on purpose: the viewer is useful each day without it, and daily use shows what is wrong with the base.
 
