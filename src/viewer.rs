@@ -258,19 +258,7 @@ impl App {
         }
         self.view = View::default();
         self.stop_moving();
-        // what is large in memory goes, except for the one that is shown
-        let near: Vec<PathBuf> =
-            (self.at.saturating_sub(1)..=self.at + 1).filter_map(|i| self.files.get(i)).cloned().collect();
-        let last = self.last.as_ref().map(|l| l.0.clone());
-        let now = self.current().cloned();
-        let most = self.fit.0 as u64 * self.fit.1 as u64 * 3 / 2;
-        self.photos.retain(|p| {
-            let small = p.picture.as_ref().map_or(true, |i| i.w as u64 * i.h as u64 <= most);
-            // turned on the screen only: gone when one leaves it
-            Some(&p.path) == now.as_ref()
-                || Some(&p.path) == last.as_ref()
-                || near.contains(&p.path) && small && p.quarter == 0
-        });
+        self.let_go();
         if self.photo().is_none() {
             self.timer(T_WAIT, WAIT.as_millis() as u32);
             if let Some(l) = &mut self.last {
@@ -282,6 +270,29 @@ impl App {
         self.read_details();
         self.want();
         self.redraw();
+    }
+
+    /// What is large in memory goes, except for the one that is shown. So does what is far away.
+    pub fn let_go(&mut self) {
+        let near: Vec<PathBuf> =
+            (self.at.saturating_sub(1)..=self.at + 1).filter_map(|i| self.files.get(i)).cloned().collect();
+        let now = self.current().filter(|_| self.page == Page::Viewer).cloned();
+        // the one before stays on the screen until this one is there
+        let last = self.last.as_ref().filter(|_| self.photo().is_none()).map(|l| l.0.clone());
+        let most = self.fit.0 as u64 * self.fit.1 as u64 * 3 / 2;
+        let mut freed = false;
+        self.photos.retain(|p| {
+            let small = p.picture.as_ref().map_or(true, |i| i.w as u64 * i.h as u64 <= most);
+            // turned on the screen only: gone when one leaves it
+            let stays = Some(&p.path) == now.as_ref()
+                || Some(&p.path) == last.as_ref()
+                || near.contains(&p.path) && small && p.quarter == 0;
+            freed |= !stays && !small;
+            stays
+        });
+        if freed {
+            self.trim();
+        }
     }
 
     pub fn show_title(&self) {
@@ -326,6 +337,10 @@ impl App {
         if !near || self.page == Page::Grid || self.is_busy(&path) {
             return;
         }
+        // someone went on before the whole one was ready
+        if want == Want::Whole && self.page != Page::Compare && self.current() != Some(&path) {
+            return;
+        }
         // it was changed while it was read: once more
         if d.time != time_of(&path) {
             return;
@@ -368,6 +383,9 @@ impl App {
             self.start_moving();
             if old.is_none() {
                 self.read_details();
+            }
+            if self.page == Page::Viewer {
+                self.let_go();
             }
         }
     }

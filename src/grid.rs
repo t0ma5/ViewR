@@ -84,6 +84,7 @@ impl App {
 
     pub fn open_grid(&mut self) {
         self.page = Page::Grid;
+        self.let_go();
         self.focus = None;
         self.grid.cursor = self.at;
         self.grid.anchor = self.at;
