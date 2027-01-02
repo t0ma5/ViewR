@@ -1507,6 +1507,13 @@ impl App {
         }
     }
 
+    /// The same after the next frame, when what was on the screen is free.
+    pub fn trim_soon(&self) {
+        if let Some(g) = &self.gfx {
+            g.trim_soon();
+        }
+    }
+
     /// Asks the loader for what this page needs, the most urgent first.
     pub fn want(&mut self) {
         let jobs: Vec<(PathBuf, Want)> = match self.page {

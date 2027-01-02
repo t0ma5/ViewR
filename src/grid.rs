@@ -203,7 +203,7 @@ impl App {
     pub fn forget_far_thumbs(&mut self) {
         let seen: HashSet<&PathBuf> = self.visible().filter_map(|i| self.files.get(i)).collect();
         self.grid.thumbs.retain(|p, _| seen.contains(p));
-        self.trim();
+        self.trim_soon();
     }
 
     fn open_tile(&mut self, i: usize) {

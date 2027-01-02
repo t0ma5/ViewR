@@ -68,7 +68,7 @@ impl App {
         }
         self.focus = None;
         self.new_photo();
-        self.trim();
+        self.trim_soon();
     }
 
     /// The photos that are needed: both, and the ones the active side could go to.

@@ -291,7 +291,7 @@ impl App {
             stays
         });
         if freed {
-            self.trim();
+            self.trim_soon();
         }
     }
 

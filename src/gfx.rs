@@ -98,6 +98,7 @@ pub struct Gfx {
     factory: ID2D1Factory1,
     swap: IDXGISwapChain1,
     chip: IDXGIDevice3,
+    trim_soon: Cell<bool>,
     brush: ID2D1SolidColorBrush,
     write: IDWriteFactory5,
     formats: Vec<IDWriteTextFormat>,
@@ -221,6 +222,7 @@ impl Gfx {
                 factory,
                 swap,
                 chip: dxgi.cast()?,
+                trim_soon: Cell::new(false),
                 brush,
                 write,
                 formats,
@@ -302,8 +304,17 @@ impl Gfx {
         unsafe {
             self.dc.EndDraw(None, None)?;
             let r: HRESULT = self.swap.Present(1, DXGI_PRESENT(0));
-            r.ok()
+            r.ok()?;
         }
+        if self.trim_soon.take() {
+            self.trim();
+        }
+        Ok(())
+    }
+
+    /// After the next frame: until then the pictures that are not needed any more are still in use.
+    pub fn trim_soon(&self) {
+        self.trim_soon.set(true);
     }
 
     /// Everything drawn from now on is this much see-through. For fading.
