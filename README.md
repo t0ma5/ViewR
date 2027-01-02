@@ -85,6 +85,7 @@ In the tiles, Ctrl and Shift with a click select several. Ctrl+A selects all, Ct
 - Where there is no recycle bin, for example on many network drives, ViewR deletes nothing and says so.
 - The portable version keeps its settings in `ViewR-settings.txt` next to the program.
 - Edited photos are saved with the usual colors (sRGB), as JPEG or PNG. The date, camera and place come along, except from TIFF and RAW.
+- Black boxes hide a part of the picture, not the facts about it: date, camera and place stay in the file. To leave them out, turn on "Without place and camera" in the editor.
 - Picks are only a list of ViewR, in `ViewR-picked.txt` next to the portable version. Nothing in the photos changes.
 - PNG, HEIC and other kinds are turned on the screen only. To keep it, save it in the editor.
 - HDR photos are shown as normal ones.
