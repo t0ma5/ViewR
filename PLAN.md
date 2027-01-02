@@ -3,7 +3,7 @@
 A small, fast, dark image viewer for Windows 11 on ARM64. Opens a photo, moves through its folder, edits lightly.
 Images only, no videos. It can be set as the default app for pictures.
 
-Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next ideas: printing and SVG. Still to test: HEIC from phones, a folder with 20,000 photos.
+Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next idea: printing. Still to test: HEIC from phones, a folder with 20,000 photos.
 
 ## Decided by the owner
 
@@ -101,7 +101,7 @@ recycle bin with undo, copy picture or path, show in folder, open with, details,
 missing ones. Only what is on screen is loaded. Select several to copy or delete.
 
 **Editor.** Crop, straighten, turn, mirror, resize, brightness, contrast, warmth and saturation, with undo. "Save copy" comes first,
-"Replace original" asks. HEIC, AVIF, JPEG XL and RAW are saved as a JPEG copy. Pixels are saved as sRGB. Later: sharpen, filters, blocks over faces, drawing and text.
+"Replace original" asks. HEIC, AVIF, JPEG XL and RAW are saved as a JPEG copy. Pixels are saved as sRGB. Black boxes hide faces and text, painted into the photo before everything else. Later: sharpen, filters, drawing and text.
 
 | Key | Does |
 |---|---|
@@ -111,6 +111,8 @@ missing ones. Only what is on screen is loaded. Select several to copy or delete
 | F11, Enter | Full screen |
 | G | Folder grid |
 | E | Edit |
+| P | Pick |
+| C | Compare |
 | R, Shift+R | Turn right, left |
 | I | Details |
 | F2 | Rename |
@@ -143,9 +145,15 @@ A step is done when its check is passed.
 3. **Setup and default app.** *Check: installed, set as default, updated and removed cleanly.* **From here it can replace ImageGlass.**
 4. **Folder grid.** *Check: smooth in a folder with 20,000 photos.*
 5. **Editor.** *Check: saved photos keep date, camera and color profile, and the original is never damaged when saving fails.*
-6. **Release.** README with pictures, tests and builds on GitHub. ARM64 first. x64 costs little more, as in FindR.
+6. **Release.** README with pictures, tests and builds on GitHub. ARM64 first, x64 from the second test version on.
 
 The editor comes after the setup on purpose: the viewer is useful each day without it, and daily use shows what is wrong with the base.
+
+## After the first test version
+
+Done: compare two photos, pick and copy or move, black boxes, save without place and camera, slow work in the background, x64.
+
+Skipped: **SVG.** With the library `resvg` the ARM64 program grows from 4.9 to 6.3 MB. The owner decided against it. Print waits.
 
 ## Risks
 

@@ -181,6 +181,9 @@ foreach ($language in "en", "es") {
     Save-Look "$language-compare-real-size"
     Send-Key $Escape
     Save-Look "$language-picked"
+    # the first language picks two, the second one takes the same two back
+    $picked = @(Get-Content "$work/app/ViewR-picked.txt" -ErrorAction Ignore).Count
+    if ($picked -ne $(if ($language -eq "en") { 2 } else { 0 })) { throw "$picked are picked" }
     Send-Key $Escape, $Escape
     Stop-App
 }
@@ -196,8 +199,6 @@ Send-Key 0x52
 Save-Look "blocks-turned"
 Send-Key $Escape, $Enter
 Stop-App
-$picked = Get-Content "$work/app/ViewR-picked.txt"
-if (@($picked).Count -lt 1) { throw "Nothing was picked" }
 
 Start-App $first "light = on" "en"
 Send-Key 0x47

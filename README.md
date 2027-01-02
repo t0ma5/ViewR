@@ -10,6 +10,10 @@ ViewR opens pictures on Windows. Dark, flat and quiet, so that only the photo ha
 - **One file, no installation needed.** Start it from any folder or a USB stick. If you like it, it installs itself from its settings.
 - **Shows the whole folder** as tiles, and moves through it with the arrow keys.
 - **Edits lightly.** Crop, straighten, turn, mirror, make smaller, change brightness, contrast, warmth and color strength. A copy comes first, and the original is only replaced when you say so.
+- **Compares two photos** side by side, with the same zoom at the same place.
+- **Picks.** Press P at the good ones, then copy or move them all to a folder.
+- **Hides parts.** Draw a black box over a face or a name. In the saved photo nothing is left below it.
+- **Saves without place and camera.** A copy to share that doesn't tell where and with what it was taken.
 - **Turns JPEG photos without loss.** Only a note in the file changes, not the picture.
 - **Undo** for deleting and renaming.
 - **Private.** Nothing is sent over the internet.
@@ -31,12 +35,10 @@ The time is from starting the program until the photo can be seen, the median of
 
 ## Get it
 
-ViewR is made for Windows 11 on ARM64, for example PCs with a Snapdragon. Other PCs have to wait: the x64 version is built and tested with each change, but not published yet.
-
-1. Get `ViewR-arm64.exe` from the [releases](https://github.com/t0ma5/ViewR/releases).
+1. Get the file for your PC from the [releases](https://github.com/t0ma5/ViewR/releases): `ViewR-x64.exe` for most PCs, `ViewR-arm64.exe` for PCs with a Snapdragon or another ARM processor. In Windows, *Settings > System > About* says which one you have.
 2. Start it. That's all. The program is not signed, so Windows may warn before it starts.
 
-**This is a first test version.** Keep copies of photos you can't replace.
+**This is a test version.** It is made for Windows 11 on ARM64. The x64 version is only tested by GitHub, not by a person. Keep copies of photos you can't replace.
 
 ### Make it your picture viewer
 
@@ -63,6 +65,8 @@ To remove ViewR, use its settings or the list of installed apps in Windows. Your
 | Space | Slideshow |
 | G | The folder as tiles |
 | E | Edit |
+| P | Pick, or not any more |
+| C | Compare with the next photo |
 | R, Shift+R | Turn right, left |
 | I | Details: date, camera, exposure, place |
 | F2 | Rename |
@@ -72,13 +76,16 @@ To remove ViewR, use its settings or the list of installed apps in Windows. Your
 | Tab | Go through the buttons |
 | Esc | One step back, then close |
 
-In the tiles, Ctrl and Shift with a click select several. Ctrl+A selects all, Ctrl+C copies the files, and Ctrl with the mouse wheel changes the size of the tiles.
+While comparing, the arrow keys change the active photo, Space makes the other one active, and zoom and mouse move both.
+
+In the tiles, Ctrl and Shift with a click select several. Ctrl+A selects all, Ctrl+C copies the files, and Ctrl with the mouse wheel changes the size of the tiles. C compares two selected photos, and the menu (right click) selects, copies or moves the picked ones.
 
 ## Good to know
 
 - Where there is no recycle bin, for example on many network drives, ViewR deletes nothing and says so.
 - The portable version keeps its settings in `ViewR-settings.txt` next to the program.
 - Edited photos are saved with the usual colors (sRGB), as JPEG or PNG. The date, camera and place come along, except from TIFF and RAW.
+- Picks are only a list of ViewR, in `ViewR-picked.txt` next to the portable version. Nothing in the photos changes.
 - PNG, HEIC and other kinds are turned on the screen only. To keep it, save it in the editor.
 - HDR photos are shown as normal ones.
 - Screen readers can't read the window yet.
