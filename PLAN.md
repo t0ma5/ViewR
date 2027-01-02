@@ -3,7 +3,7 @@
 A small, fast, dark image viewer for Windows 11 on ARM64. Opens a photo, moves through its folder, edits lightly.
 Images only, no videos. It can be set as the default app for pictures.
 
-Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next idea: printing. Still to test: HEIC from phones, a folder with 20,000 photos.
+Status (2027-01-02): all steps are built, tested on GitHub and audited. First test release: v0.1.0-test1. Next idea: printing. Tested since then: HEIC photos from an iPhone, and a folder with 20,000 photos. The features for the second test version are built, but not audited or released.
 
 ## Decided by the owner
 
