@@ -38,7 +38,7 @@ impl Photo {
 
     /// Where to draw it so that it is at `r` after turning.
     pub fn before_turning(&self, r: R) -> R {
-        if self.quarter % 2 == 0 {
+        if self.quarter.is_multiple_of(2) {
             return r;
         }
         let ((x, y), (w, h)) = (r.middle(), (r.w(), r.h()));

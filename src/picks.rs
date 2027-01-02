@@ -70,12 +70,12 @@ mod tests {
         let (a, b) = (PathBuf::from("C:/Foto/Ñandú.JPG"), PathBuf::from("C:/Foto/b.jpg"));
         let mut one = Picks::load(Some(f.clone()));
         let mut two = Picks::load(Some(f.clone()));
-        one.set(&[a.clone()], true);
-        two.set(&[b.clone()], true);
+        one.set(std::slice::from_ref(&a), true);
+        two.set(std::slice::from_ref(&b), true);
         assert!(two.has(&a) && two.has(Path::new("c:/foto/ñandú.jpg")) && two.has(&b));
-        one.set(&[a.clone()], false);
+        one.set(std::slice::from_ref(&a), false);
         assert!(!one.has(&a) && one.has(&b));
-        one.set(&[b.clone()], false);
+        one.set(std::slice::from_ref(&b), false);
         assert!(!f.exists(), "nothing picked, nothing kept");
     }
 }

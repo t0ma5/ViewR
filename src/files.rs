@@ -453,7 +453,7 @@ mod tests {
         assert!(gone.is_empty() && why.is_some());
         // asked for in other letters than the file has: what is gone is named as it was asked for
         let asked = a.with_file_name("BIN ONE.JPG");
-        let (gone, why) = recycle(HWND::default(), &[asked.clone()]);
+        let (gone, why) = recycle(HWND::default(), std::slice::from_ref(&asked));
         assert_eq!((why, gone.len()), (None, 1));
         assert_eq!(gone[0].from, asked);
         assert!(restore(&gone) && asked.exists());
@@ -472,8 +472,8 @@ mod tests {
         let (a, b) = (file("send a.jpg"), file("send b.jpg"));
         let to = a.with_file_name("sent");
         std::fs::create_dir_all(&to).unwrap();
-        assert!(send_to(HWND::default(), &[a.clone()], &to, false));
-        assert!(send_to(HWND::default(), &[b.clone()], &to, true));
+        assert!(send_to(HWND::default(), std::slice::from_ref(&a), &to, false));
+        assert!(send_to(HWND::default(), std::slice::from_ref(&b), &to, true));
         assert!(a.exists() && !b.exists());
         assert!(to.join("send a.jpg").exists() && to.join("send b.jpg").exists());
         std::fs::remove_dir_all(&to).unwrap();
