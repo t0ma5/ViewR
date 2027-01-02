@@ -168,9 +168,7 @@ impl App {
 
     fn sent(&mut self, paths: Vec<PathBuf>, to: PathBuf, moved: bool, good: bool) {
         for p in &paths {
-            if let Some(i) = self.sending.iter().position(|s| s == p) {
-                self.sending.swap_remove(i);
-            }
+            self.sending.remove(p);
         }
         let name = to.file_name().map_or_else(|| to.to_string_lossy(), |n| n.to_string_lossy()).into_owned();
         if moved {

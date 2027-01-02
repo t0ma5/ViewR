@@ -14,7 +14,7 @@ use crate::picks::{self, Picks};
 use crate::settings::Settings;
 use crate::viewer::{Photo, View};
 use crate::{files, folder, setup, text};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -254,7 +254,7 @@ pub struct App {
     /// Photos whose file is being turned: by how much now, and how much more after that.
     pub turns: HashMap<PathBuf, (u8, u8)>,
     /// Files that are being copied or moved to another folder.
-    pub sending: Vec<PathBuf>,
+    pub sending: HashSet<PathBuf>,
     /// How many jobs in the background write files now.
     pub writing: u32,
     pub finish: Sender<Finished>,
@@ -314,7 +314,7 @@ impl App {
             compare: None,
             picks: Picks::load(picks::file()),
             turns: HashMap::new(),
-            sending: Vec::new(),
+            sending: HashSet::new(),
             writing: 0,
             finish,
             results,
