@@ -104,6 +104,11 @@ impl App {
             if self.files.contains(&c.paths[side]) {
                 continue;
             }
+            // still there, only written in other letters than it was opened with
+            if let Some(f) = self.files.iter().find(|f| folder::same(f, &c.paths[side])) {
+                c.paths[side] = f.clone();
+                continue;
+            }
             let other = c.paths[1 - side].clone();
             // the one that took its place in the folder, else the one before
             let (before, after) = self.files.split_at(self.at.min(self.files.len()));

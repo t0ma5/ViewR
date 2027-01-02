@@ -410,6 +410,10 @@ impl App {
     /// Drawn: a new block. Only pressed: the one that is there goes.
     pub fn end_block(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.change_edit(|e| {
+            // on another tab the photo lies elsewhere on the screen
+            if e.tab != Tab::Blocks {
+                return;
+            }
             let (w, h) = e.full;
             let (p, c) = (e.place, e.edit.crop);
             // what is on the screen is only the part that stays after cropping

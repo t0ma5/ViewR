@@ -567,6 +567,10 @@ impl App {
         if p.moves {
             return self.say(text::not_turned());
         }
+        if self.sending.contains(&path) {
+            // turned now, it could be left behind as a second one
+            return self.say(text::saving());
+        }
         if let Some(p) = self.photos.iter_mut().find(|p| p.path == path) {
             p.quarter = (p.quarter + by) % 4;
         }

@@ -253,6 +253,8 @@ pub struct App {
     pub picks: Picks,
     /// Photos whose file is being turned: by how much now, and how much more after that.
     pub turns: HashMap<PathBuf, (u8, u8)>,
+    /// Files that are being copied or moved to another folder.
+    pub sending: Vec<PathBuf>,
     /// How many jobs in the background write files now.
     pub writing: u32,
     pub finish: Sender<Finished>,
@@ -312,6 +314,7 @@ impl App {
             compare: None,
             picks: Picks::load(picks::file()),
             turns: HashMap::new(),
+            sending: Vec::new(),
             writing: 0,
             finish,
             results,
@@ -603,6 +606,10 @@ impl App {
     }
 
     fn undo_last(&mut self) {
+        // the file is being written under this name right now
+        if matches!(&self.undo, Some(Undo::Rename { now, .. }) if self.is_busy(now)) {
+            return;
+        }
         self.message = None;
         match self.undo.take() {
             Some(Undo::Restore(all)) => self.later.push(Later::Restore(all)),
@@ -1138,7 +1145,7 @@ impl App {
         let path = self.chosen().first().cloned();
         let changes = matches!(a, Act::Edit | Act::Rename | Act::Delete | Act::CopyFile | Act::CopyTo | Act::MoveTo)
             || matches!(a, Act::CopyPicture | Act::SaveClean);
-        if changes && self.chosen().iter().any(|p| self.is_busy(p)) {
+        if changes && self.chosen().iter().any(|p| self.is_busy(p) || self.sending.contains(p)) {
             // it is being written right now
             return self.say(text::saving());
         }

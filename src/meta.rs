@@ -14,6 +14,10 @@ const COLOR_SPACE: u16 = 0xA001;
 const MAKER_NOTE: u16 = 0x927C;
 const THUMB: u16 = 0x0201;
 const THUMB_LENGTH: u16 = 0x0202;
+const STRIPS: u16 = 0x0111;
+const STRIPS_LENGTH: u16 = 0x0117;
+const XMP: u16 = 0x02BC;
+const PHOTOSHOP: u16 = 0x8649;
 
 pub fn read(bytes: &[u8]) -> Option<Exif> {
     Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()
@@ -116,11 +120,29 @@ pub fn for_saving(e: &Exif, width: u32, height: u32, hide: bool) -> Option<Vec<u
         if let (Some(at), Some(len)) = (number(THUMB), number(THUMB_LENGTH)) {
             old.push((at as usize, len as usize));
         }
+        // some cameras keep it as plain rows instead. In more than one piece the numbers are lists, which are not read.
+        let one = |tag| t.entry(list, tag).filter(|at| t.u32(at + 4) == Some(1)).and(number(tag));
+        if let (Some(at), Some(len)) = (one(STRIPS), one(STRIPS_LENGTH)) {
+            old.push((at as usize, len as usize));
+        }
     }
     if hide {
-        if let Some(at) = inner.and_then(|list| t.entry(list, MAKER_NOTE)) {
-            old.push((t.u32(at + 8)? as usize, t.u32(at + 4)? as usize));
-        }
+        // where the bytes of an entry are: four or less are in the entry itself
+        let bytes_of = |list: Option<usize>, tag: u16| {
+            let at = t.entry(list?, tag)?;
+            let each = match t.u16(at + 2)? {
+                3 | 8 => 2,
+                4 | 9 | 11 | 13 => 4,
+                5 | 10 | 12 => 8,
+                _ => 1,
+            };
+            let len = (t.u32(at + 4)? as usize).saturating_mul(each);
+            Some(if len > 4 { (t.u32(at + 8)? as usize, len) } else { (at + 8, 4) })
+        };
+        // notes of other programs can hold a small picture as well
+        old.extend(bytes_of(inner, MAKER_NOTE));
+        old.extend(bytes_of(Some(first), XMP));
+        old.extend(bytes_of(Some(first), PHOTOSHOP));
     }
     if let Some(at) = orientation {
         put16(&mut data, at + 8, 1, little);
@@ -289,7 +311,12 @@ pub fn without_facts(jpeg: &[u8]) -> Option<Vec<u8>> {
                     0xE1..=0xEF | 0xFE => false,
                     _ => true,
                 };
-                if keep {
+                if keep && marker == 0xE0 && part.len() > 18 {
+                    // it can end with a small picture: only what comes before it stays
+                    out.extend([0xFF, 0xE0, 0, 16]);
+                    out.extend_from_slice(&part[4..16]);
+                    out.extend([0, 0]);
+                } else if keep {
                     out.extend_from_slice(part);
                 }
                 at = end;
@@ -559,6 +586,43 @@ mod tests {
         let e = read(&put_into_jpeg(&bare(), &t).unwrap()).unwrap();
         let saved = for_saving(&e, 1, 1, false).unwrap();
         assert!(!saved.windows(6).any(|w| w == b"SECRET"));
+    }
+
+    #[test]
+    fn small_pictures_in_other_places_go() {
+        // little endian: a list with a note of another program, then one with the small picture as plain rows
+        let mut t = Vec::from(*b"II\x2a\0\x08\0\0\0\x01\0");
+        t.extend([0xBC, 0x02, 1, 0, 6, 0, 0, 0, 56, 0, 0, 0]);
+        t.extend([26, 0, 0, 0, 2, 0]);
+        t.extend([0x11, 0x01, 4, 0, 1, 0, 0, 0, 62, 0, 0, 0]);
+        t.extend([0x17, 0x01, 4, 0, 1, 0, 0, 0, 6, 0, 0, 0]);
+        t.extend([0, 0, 0, 0]);
+        assert_eq!(t.len(), 56);
+        t.extend(b"HIDDENSECRET");
+        let e = read(&put_into_jpeg(&bare(), &t).unwrap()).unwrap();
+        fn has(all: &[u8], word: &[u8]) -> bool {
+            all.windows(6).any(|w| w == word)
+        }
+        let saved = for_saving(&e, 1, 1, false).unwrap();
+        assert!(has(&saved, b"HIDDEN") && !has(&saved, b"SECRET"));
+        let saved = for_saving(&e, 1, 1, true).unwrap();
+        assert!(!has(&saved, b"HIDDEN") && !has(&saved, b"SECRET"));
+        assert!(Tiff::new(&saved).is_some());
+    }
+
+    #[test]
+    fn the_small_picture_of_jfif_goes() {
+        let mut j = bare();
+        let mut part = vec![0xFF, 0xE0, 0, 19];
+        part.extend(b"JFIF\0");
+        // one pixel wide and high, and its three colors
+        part.extend([1, 2, 0, 0, 1, 0, 1, 1, 1, 0xAA, 0xBB, 0xCC]);
+        j.splice(2..8, part);
+        let clean = without_facts(&j).unwrap();
+        assert_eq!(clean[2..6], [0xFF, 0xE0, 0, 16]);
+        assert_eq!(clean[6..20], *b"JFIF\0\x01\x02\0\0\x01\0\x01\0\0");
+        assert!(!clean.windows(3).any(|w| w == [0xAA, 0xBB, 0xCC]));
+        assert!(clean.ends_with(&[0xFF, 0xDA, 0, 2, 9, 9, 0xFF, 0xD9]));
     }
 
     #[test]

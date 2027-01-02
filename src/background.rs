@@ -60,6 +60,10 @@ impl App {
 
     /// Turns the file. While it is being written, more turns are added up and come after it.
     pub fn turn_in_background(&mut self, path: PathBuf, by: u8) {
+        // the editor may be reading the file as it was before: it must not open with that
+        if self.opening.as_ref() == Some(&path) {
+            self.opening = None;
+        }
         if let Some((_, waiting)) = self.turns.get_mut(&path) {
             *waiting = (*waiting + by) % 4;
             return;
@@ -99,6 +103,7 @@ impl App {
     pub fn send_in_background(&mut self, paths: Vec<PathBuf>, folder: PathBuf, moved: bool) {
         let window = self.window.0 as isize;
         self.writing += 1;
+        self.sending.extend(paths.iter().cloned());
         self.run(true, move || {
             let good = files::send_to(HWND(window as *mut _), &paths, &folder, moved);
             Finished::Sent { paths, folder, moved, good }
@@ -162,9 +167,18 @@ impl App {
     }
 
     fn sent(&mut self, paths: Vec<PathBuf>, to: PathBuf, moved: bool, good: bool) {
+        for p in &paths {
+            if let Some(i) = self.sending.iter().position(|s| s == p) {
+                self.sending.swap_remove(i);
+            }
+        }
         let name = to.file_name().map_or_else(|| to.to_string_lossy(), |n| n.to_string_lossy()).into_owned();
         if moved {
             let gone: Vec<PathBuf> = paths.iter().filter(|p| !p.exists()).cloned().collect();
+            // a new name that is being typed was for a photo that is somewhere else now: it must not go to the next one
+            if self.question.as_ref().is_some_and(|q| q.field.is_some()) && self.chosen().iter().any(|p| gone.contains(p)) {
+                self.question = None;
+            }
             self.picks.set(&gone, false);
             self.forget_files(&gone);
         }
